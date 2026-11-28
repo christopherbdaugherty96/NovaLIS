@@ -52,7 +52,7 @@ class BriefIntent:
 _WEATHER_TERMS = ("rain", "jacket", "stay cool", "outside", "heat alert", "umbrella")
 _AMBIENT_TEMPERATURE_RE = re.compile(
     r"^(?:(?:is|will) it (?:be )?(?:hot|cold)|how (?:hot|cold) (?:is it|will it be))"
-    r"(?: (?:out(?:side)?|today|tomorrow|tonight|now|later))*[?.!]*$"
+    r"(?: (?:out(?:side)?|today|tomorrow|tonight|now|later|(?:this|tomorrow) (?:morning|afternoon|evening)))*[?.!]*$"
 )
 _CALENDAR_TERMS = (
     "what am i doing",

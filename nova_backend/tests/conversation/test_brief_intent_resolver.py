@@ -176,6 +176,16 @@ def test_temperature_words_in_science_questions_do_not_route_to_weather(text):
     assert resolve_brief_intent(text).capability is None
 
 
-@pytest.mark.parametrize("text", ["Is it cold?", "Is it cold outside?", "How hot will it be tomorrow?"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is it cold?",
+        "Is it cold outside?",
+        "How hot will it be tomorrow?",
+        "Will it be cold this afternoon?",
+        "Will it be hot tomorrow morning?",
+        "How cold will it be this evening?",
+    ],
+)
 def test_ambient_temperature_questions_still_route_to_weather(text):
     assert resolve_brief_intent(text).capability == "weather"
