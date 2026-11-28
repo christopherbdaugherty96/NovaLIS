@@ -188,7 +188,7 @@ def build_news_section(
         )
     items: list[str] = []
     if isinstance(categories, dict) and categories:
-        for cat, cat_items in list(categories.items())[:4]:
+        for cat, cat_items in categories.items():
             label = _clean(cat, limit=30)
             if isinstance(cat_items, dict):
                 label = _clean(cat_items.get("title") or cat, limit=30)
@@ -200,9 +200,9 @@ def build_news_section(
                     limit=80,
                 )
                 items.append(f"{label} ({count}): {first_title}")
-            else:
-                items.append(label)
-    else:
+                if len(items) == 4:
+                    break
+    if not items:
         for article in news_items[:_MAX_ITEMS]:
             if isinstance(article, dict):
                 title = _clean(article.get("title"), limit=100)

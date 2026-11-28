@@ -422,6 +422,7 @@ def test_category_only_news_is_attributed_cached_and_available_for_followup(monk
 
     monkeypatch.setattr("src.skills.news._result_cache", {})
     monkeypatch.setattr("src.skills.news.fetch_rss_headlines", fetch)
+    monkeypatch.setattr("src.skills.news._catalogued_feed_provider", lambda _url: "synthetic")
     monkeypatch.setattr(NewsSkill, "SOURCES", [{"name": "Top", "feed": "https://example.test/top"}])
     monkeypatch.setattr(NewsSkill, "CATEGORY_GROUPS", [{
         "key": "technology", "sources": [{"name": "Synthetic newsroom", "feed": "https://example.test/technology"}],

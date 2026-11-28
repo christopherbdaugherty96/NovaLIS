@@ -337,3 +337,16 @@ class TestComposeAwarenessBrief:
                     "create", "update", "delete", "put", "post",
                     "mutation", "fulfill", "cancel_order",
                 }, f"Potential write operation found: {name}"
+
+
+def test_news_brief_prioritizes_populated_categories():
+    article = {"title": "Crypto headline"}
+    categories = {key: {"items": []} for key in ("world", "tech", "markets", "science")}
+    categories["crypto"] = {"title": "Crypto", "items": [article]}
+    section = build_news_section([article], categories, status="partial")
+    assert section.items == ("Crypto (1): Crypto headline",)
+
+
+def test_news_brief_uses_headlines_when_all_categories_are_empty():
+    section = build_news_section([{"title": "Top headline"}], {"world": {"items": []}})
+    assert section.items == ("Top headline",)

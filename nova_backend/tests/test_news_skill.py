@@ -179,16 +179,19 @@ def test_news_skill_summary_dedupes_duplicate_titles_and_adds_theme():
         {
             "title": "AI chip exports tighten after policy shift",
             "source": "Source A",
+            "source_provider": "bbc",
             "summary": "Semiconductor controls were expanded overnight.",
         },
         {
             "title": "AI chip exports tighten after policy shift",
             "source": "Source B",
+            "source_provider": "bbc",
             "summary": "Duplicate title from another feed.",
         },
         {
             "title": "Senate advances AI policy bill",
             "source": "Source C",
+            "source_provider": "npr",
             "summary": "Legislation moved out of committee.",
         },
     ]
@@ -302,3 +305,29 @@ def test_category_denial_blocks_stale_cache_after_top_feed_outage(monkeypatch):
     assert not result.success
     assert result.widget_data["status"] == "unavailable"
     assert result.widget_data["items"] == []
+
+
+def test_news_counts_canonical_publishers_across_top_and_category_feeds(monkeypatch):
+    async def fetch(url, **_kwargs):
+        return [{"title": url.rsplit("/", 1)[-1], "url": url + "/story"}]
+
+    monkeypatch.setattr("src.skills.news._result_cache", {})
+    monkeypatch.setattr("src.skills.news.fetch_rss_headlines", fetch)
+    monkeypatch.setattr("src.skills.news._catalogued_feed_provider", lambda url: url.split("/")[2])
+    monkeypatch.setattr(NewsSkill, "SOURCES", [
+        {"name": "BBC World", "feed": "https://bbc/world"},
+        {"name": "NPR", "feed": "https://npr/news"},
+    ])
+    monkeypatch.setattr(NewsSkill, "CATEGORY_GROUPS", [{
+        "key": "politics", "sources": [
+            {"name": "BBC Politics", "feed": "https://bbc/politics"},
+            {"name": "NPR Politics", "feed": "https://npr/politics"},
+        ],
+    }])
+
+    result = asyncio.run(NewsSkill().handle("news"))
+    widget = result.widget_data
+    assert widget["source_count"] == 2
+    assert "Loaded 2 sources." in widget["summary"]
+    assert [item["source"] for item in widget["items"]] == ["BBC World", "NPR"]
+    assert [item["source"] for item in widget["categories"]["politics"]["items"]] == ["BBC Politics", "NPR Politics"]

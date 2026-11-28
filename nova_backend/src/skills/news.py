@@ -273,20 +273,14 @@ class NewsSkill(BaseSkill):
         if category_only:
             # The displayed headline list is also the ordinal follow-up surface.
             items = self._unique_headline_items(category_items)
-        source_count = len(
-            {
-                str(item.get("source") or "").strip()
-                for item in results
-                if item.get("source_retrieved") and str(item.get("source") or "").strip()
-            }
-        )
+        source_count = self._publisher_count(results)
         category_count = sum(
             1
             for bucket in categories.values()
             if isinstance(bucket, dict) and list(bucket.get("items") or [])
         )
         if items:
-            summary = self._summarize_headlines(items)
+            summary = self._summarize_headlines(items, source_count=source_count)
             if category_only:
                 summary = f"Top headlines were not retrieved. Showing available category headlines. {summary}"
             message = summary
@@ -363,7 +357,18 @@ class NewsSkill(BaseSkill):
             skill=self.name,
         )
 
-    def _summarize_headlines(self, items: List[Dict[str, str]]) -> str:
+    @staticmethod
+    def _publisher_count(items: list[dict[str, str]]) -> int:
+        return len({
+            provider
+            for item in items
+            if item.get("source_retrieved") is not False
+            and (provider := str(item.get("source_provider") or "").strip().lower())
+        })
+
+    def _summarize_headlines(
+        self, items: List[Dict[str, str]], *, source_count: int | None = None
+    ) -> str:
         """Create a deterministic 1-2 sentence summary from fetched headlines."""
         if not items:
             return "No headlines are available to summarize right now."
@@ -373,29 +378,25 @@ class NewsSkill(BaseSkill):
         if not top_titles:
             return "I pulled headlines, but there was not enough detail to summarize them."
 
-        source_count = len(
-            {
-                str(item.get("source") or "").strip()
-                for item in unique_items
-                if str(item.get("source") or "").strip()
-            }
-        )
-        source_count = source_count or len(top_titles)
+        if source_count is None:
+            source_count = self._publisher_count(items)
+        noun = "source" if source_count == 1 else "sources"
+        source_line = f"Loaded {source_count} {noun}." if source_count else "Loaded headlines."
         theme_clause = self._theme_clause(unique_items)
 
         if len(top_titles) == 1:
-            summary = f"Loaded {source_count} source. {theme_clause} Top story: {top_titles[0]}."
+            summary = f"{source_line} {theme_clause} Top story: {top_titles[0]}."
             return self._truncate_summary(summary)
 
         if len(top_titles) == 2:
             summary = (
-                f"Loaded {source_count} sources. {theme_clause} "
+                f"{source_line} {theme_clause} "
                 f"Top focus: {top_titles[0]}; alongside {top_titles[1]}."
             )
             return self._truncate_summary(summary)
 
         summary = (
-            f"Loaded {source_count} sources. {theme_clause} "
+            f"{source_line} {theme_clause} "
             f"Top focus: {top_titles[0]}; {top_titles[1]}; and {top_titles[2]}."
         )
         return self._truncate_summary(summary)
