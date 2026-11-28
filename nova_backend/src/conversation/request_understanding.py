@@ -87,8 +87,8 @@ _DRAFT_RE = re.compile(r"\b(draft|write|compose|prepare)\b", re.IGNORECASE)
 _SHOPIFY_RE = re.compile(r"\b(shopify|cap\s*65)\b", re.IGNORECASE)
 _AURALIS_RE = re.compile(r"\b(auralis|website merger|websites?\s+merger|merge\s+website|nova lead console)\b", re.IGNORECASE)
 _STATUS_RE = re.compile(
-    r"^\s*(?:status|current status|what is next|next steps?)[.!?\s]*$"
-    r"|\b(?:ground me|where are we|(?:nova(?:lis)?(?:['’]s)?|project) status)\b",
+    r"^\s*(?:(?:current |project )?status|what is next|next steps?)[.!?\s]*$"
+    r"|\b(?:ground me|where are we|nova(?:lis)?(?:['’]s)? (?:project )?status)\b",
     re.IGNORECASE,
 )
 _CLAUDE_RE = re.compile(r"\b(claude|codex|prompt)\b", re.IGNORECASE)

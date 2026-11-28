@@ -125,10 +125,15 @@ def test_personal_project_facts_do_not_request_nova_status():
     for text in (
         "My volunteer project targets Monday and its status is pending. Repeat those details.",
         "What is its current status?",
+        "My project status is pending.",
+        "What is my project's status?",
+        "Can you recap our project status from the facts I gave you?",
+        "My project status changed to complete. Repeat those details.",
+
     ):
         result = build_request_understanding(text)
         assert result.request_type != "project_status_or_next_step"
         assert "active_focus" not in result.notes
 
-    for text in ("Status?", "What's Nova's status?", "Where are we with the project?"):
+    for text in ("Status?", "Project status?", "What's Nova's status?", "Where are we with the project?", "What's Nova project status?"):
         assert build_request_understanding(text).request_type == "project_status_or_next_step"

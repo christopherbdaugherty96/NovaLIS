@@ -681,3 +681,14 @@ def test_new_subject_does_not_inherit_previous_topic_hint(
         assert subject in hints[0]
         assert any(request == row["content"] for row in messages)
     assert any(introduced == row["content"] for row in calls[-1]["messages"])
+
+
+def test_personal_project_status_turn_stays_grounded_in_user_history(monkeypatch):
+    original = "My project status is pending. The project is called Birch."
+    followup = "What is my project's status?"
+    calls = _run_session(monkeypatch, [original, followup])
+    assert len(calls) == 2
+    for call in calls:
+        assert all("Cap 64 P5 live signoff" not in row["content"] for row in call["messages"])
+    assert any(row["role"] == "user" and row["content"] == original for row in calls[-1]["messages"])
+    assert any(row["role"] == "user" and row["content"] == followup for row in calls[-1]["messages"])
