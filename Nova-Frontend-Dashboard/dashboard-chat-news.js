@@ -1363,7 +1363,6 @@ function appendChatMessage(role, text, messageId = null, confidence = "", sugges
   if (role === "assistant") {
     addMessageUtilities(div, msgText);
     appendAssistantActions(div, text || "", suggestedActions);
-    updateWorkflowFocusFromAssistant(msgText);
   }
 
   chat.appendChild(div);
@@ -1400,6 +1399,9 @@ function finalizeStreamBubble(turnId, usageMeta = null) {
   entry.div.classList.remove("chat-streaming");
 
   const fullText = entry.chunks.join("");
+  if (manualTurnInFlight && turnId === activeManualTurnId) {
+    updateWorkflowFocusFromAssistant(fullText);
+  }
   entry.span.textContent = "";
   appendLinkedText(entry.span, fullText);
 
@@ -2947,7 +2949,10 @@ function connectWebSocket() {
       case "chat":
         if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
         if (msg.turn_id && _streamBubbles.has(msg.turn_id)) break;
-        if (manualTurnInFlight) manualTurnAssistantSeen = true;
+        if (manualTurnInFlight && msg.turn_id === activeManualTurnId) {
+          manualTurnAssistantSeen = true;
+          updateWorkflowFocusFromAssistant(msg.message);
+        }
         appendChatMessage(
           "assistant",
           msg.message,
@@ -2982,8 +2987,15 @@ function connectWebSocket() {
         }
         break;
       case "chat_done":
-        if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
+        if (manualTurnInFlight && msg.turn_id !== activeManualTurnId) break;
         finalizeStreamBubble(msg.turn_id || "", msg.usage_meta || null);
+        if (manualTurnInFlight && workflowFocusState.awaitingResponse) {
+          if (manualTurnAssistantSeen) {
+            updateWorkflowFocusFromAssistant("Nova returned a result in the dashboard.");
+          } else {
+            updateWorkflowFocusFromError("Nova ended this request without a visible response.");
+          }
+        }
         if (manualTurnInFlight && !manualTurnAssistantSeen) {
           if (Date.now() - manualTurnStartedAt < 60000) break;
           clearActiveManualTurn("Completed", "Nova ended the turn without a visible assistant message.");
@@ -2999,11 +3011,6 @@ function connectWebSocket() {
           setThinkingBar(false);
           markManualTurnTerminal("Completed", "Nova completed the active request.");
         }
-        if (workflowFocusState.awaitingResponse) {
-          workflowFocusState.status = "Ready";
-          workflowFocusState.awaitingResponse = false;
-          renderWorkflowFocusWidget();
-        }
         if (typeof fetchAndRenderReceipts === "function") fetchAndRenderReceipts();
         break;
       case "thought":
@@ -3015,7 +3022,7 @@ function connectWebSocket() {
         break;
       case "chat_stream":
         if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
-        if (manualTurnInFlight) manualTurnAssistantSeen = true;
+        if (manualTurnInFlight && msg.turn_id === activeManualTurnId) manualTurnAssistantSeen = true;
         appendStreamChunk(msg.text || "", msg.turn_id || "");
         break;
       case "status":
@@ -3032,6 +3039,10 @@ function connectWebSocket() {
         setThinkingBar(true);
         break;
       case "error":
+        if (manualTurnInFlight && msg.turn_id !== activeManualTurnId) {
+          appendChatMessage("assistant", translateError(msg.code, msg.message), null, "System status");
+          break;
+        }
         clearActiveManualTurn("Failed", translateError(msg.code, msg.message));
         appendChatMessage("assistant", translateError(msg.code, msg.message), null, "System status");
         updateWorkflowFocusFromError(translateError(msg.code, msg.message));
