@@ -116,6 +116,13 @@ class TestCalendarStatus:
             assert result["connected"] is False
             assert "not found" in result["note"].lower()
 
+    def test_env_var_with_unreadable_file(self, tmp_path):
+        ics = tmp_path / "unreadable.ics"
+        ics.write_bytes(b"\xff")
+        with patch.dict("os.environ", {"NOVA_CALENDAR_ICS_PATH": str(ics)}):
+            result = _calendar_status()
+        assert result == {"connected": False, "note": "ICS unreadable: unreadable.ics"}
+
     def test_env_var_with_real_file(self, tmp_path):
         ics = tmp_path / "test.ics"
         ics.write_text("BEGIN:VCALENDAR\nEND:VCALENDAR")

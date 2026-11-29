@@ -70,9 +70,12 @@ def _calendar_status() -> dict[str, Any]:
     from src.skills.calendar import CalendarSkill
 
     ics_path = Path(ics_raw).expanduser()
-    if CalendarSkill.source_is_readable(CalendarSkill._calendar_path()):
+    source = CalendarSkill._calendar_path()
+    if source is None:
+        return {"connected": False, "note": f"ICS not found: {ics_path.name}"}
+    if CalendarSkill.source_is_readable(source):
         return {"connected": True, "note": ics_path.name}
-    return {"connected": False, "note": f"ICS missing or unreadable: {ics_path.name}"}
+    return {"connected": False, "note": f"ICS unreadable: {ics_path.name}"}
 
 
 def _email_status() -> dict[str, Any]:
