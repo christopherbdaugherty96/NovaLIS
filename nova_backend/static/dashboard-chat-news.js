@@ -2989,18 +2989,18 @@ function connectWebSocket() {
       case "chat_done":
         if (manualTurnInFlight && msg.turn_id !== activeManualTurnId) break;
         finalizeStreamBubble(msg.turn_id || "", msg.usage_meta || null);
-        if (manualTurnInFlight && workflowFocusState.awaitingResponse) {
-          if (manualTurnAssistantSeen) {
-            updateWorkflowFocusFromAssistant("Nova returned a result in the dashboard.");
-          } else {
-            updateWorkflowFocusFromError("Nova ended this request without a visible response.");
-          }
-        }
         if (manualTurnInFlight && !manualTurnAssistantSeen) {
           if (Date.now() - manualTurnStartedAt < 60000) break;
-          clearActiveManualTurn("Completed", "Nova ended the turn without a visible assistant message.");
+          updateWorkflowFocusFromError("Nova ended this request without a visible response.");
+          clearActiveManualTurn("Failed", "Nova ended the turn without a visible assistant message.");
         }
         if (manualTurnInFlight && manualTurnAssistantSeen) {
+          if (workflowFocusState.awaitingResponse) {
+            workflowFocusState.status = "Completed";
+            workflowFocusState.now = "See the result card for this request.";
+            workflowFocusState.awaitingResponse = false;
+            renderWorkflowFocusWidget();
+          }
           clearActiveManualTurn("Completed", "Nova completed the active turn.");
           startWidgetAutoRefresh();
         }

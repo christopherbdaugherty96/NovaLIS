@@ -93,6 +93,18 @@ class CalendarSkill(BaseSkill):
         return candidate
 
     @staticmethod
+    def source_is_readable(path: Path | None) -> bool:
+        if path is None:
+            return False
+        try:
+            with path.open(encoding="utf-8") as source:
+                for _ in source:
+                    pass
+        except (OSError, UnicodeError):
+            return False
+        return True
+
+    @staticmethod
     def _unfold_ics_lines(raw_text: str) -> list[str]:
         lines: list[str] = []
         for line in raw_text.splitlines():
@@ -128,7 +140,7 @@ class CalendarSkill(BaseSkill):
         return dt.strftime("%I:%M %p").lstrip("0")
 
     def _read_events_for_range(self, path: Path, start_date: date, end_date: date) -> list[dict]:
-        raw = path.read_text(encoding="utf-8", errors="ignore")
+        raw = path.read_text(encoding="utf-8")
         lines = self._unfold_ics_lines(raw)
 
         in_event = False
@@ -260,11 +272,11 @@ class CalendarSkill(BaseSkill):
             return SkillResult(
                 success=False,
                 message="Calendar data is currently unavailable.",
-                data={"connected": True, "events": [], "source_label": path.name, "setup_hint": ""},
+                data={"connected": False, "events": [], "source_label": path.name, "setup_hint": ""},
                 widget_data=self._widget_payload(
                     summary="Unavailable.",
                     events=[],
-                    connected=True,
+                    connected=False,
                     status="unavailable",
                     scope=scope,
                     source_label=path.name,

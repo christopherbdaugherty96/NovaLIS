@@ -74,7 +74,8 @@ class TestSnapshot:
         for p in store.snapshot():
             assert p["has_key"] is False
 
-    def test_default_connected_false(self, tmp_path):
+    def test_default_connected_false(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("NOVA_CALENDAR_ICS_PATH", raising=False)
         store = _make_store(tmp_path)
         for p in store.snapshot():
             assert p["connected"] is False

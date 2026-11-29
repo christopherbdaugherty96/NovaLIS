@@ -144,13 +144,85 @@ def test_dashboard_pauses_widget_hydration_during_manual_chat_turn():
 
 def test_dashboard_does_not_clear_manual_turn_until_assistant_reply_arrives():
     source = CHAT_NEWS_PATH.read_text(encoding="utf-8")
+    node = os.environ.get("NODE_EXE") or shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for dashboard turn behavior coverage")
 
-    assert "if (manualTurnInFlight) manualTurnAssistantSeen = true;" in source
-    assert "function widgetMessageMatchesActiveManualTurn(msg)" in source
-    assert "if (widgetMessageMatchesActiveManualTurn(msg)) manualTurnAssistantSeen = true;" in source
-    assert "if (manualTurnInFlight && !manualTurnAssistantSeen)" in source
-    assert "Date.now() - manualTurnStartedAt < 60000" in source
-    assert "startWidgetAutoRefresh();" in source
+    cases = "\n".join(
+        re.search(rf'      case "{kind}":.*?(?=^      (?:case |default:))', source, re.S | re.M)[0]
+        for kind in ("chat", "chat_done", "chat_stream", "error")
+    )
+    finalize = _extract_js_function(source, "finalizeStreamBubble")
+    script = """
+const assert = require("node:assert/strict");
+let activeManualTurnId, manualTurnInFlight, manualTurnAssistantSeen, manualTurnStartedAt;
+let workflowFocusState, waitingForAssistant, terminal;
+const _streamBubbles = new Map();
+function reset() {
+  activeManualTurnId = "current";
+  manualTurnInFlight = true;
+  manualTurnAssistantSeen = false;
+  manualTurnStartedAt = Date.now();
+  workflowFocusState = {awaitingResponse: true, now: "Waiting"};
+  waitingForAssistant = false;
+  terminal = "";
+  _streamBubbles.clear();
+}
+function clearActiveManualTurn(status) { manualTurnInFlight = false; terminal = status; }
+function updateWorkflowFocusFromAssistant(message) {
+  if (workflowFocusState.awaitingResponse) {
+    workflowFocusState.now = message;
+    workflowFocusState.awaitingResponse = false;
+  }
+}
+function updateWorkflowFocusFromError(message) { updateWorkflowFocusFromAssistant(message); }
+function appendChatMessage() {}
+function startWidgetAutoRefresh() {}
+function renderWorkflowFocusWidget() {}
+function translateError(_code, message) { return message; }
+function appendStreamChunk(text, id) {
+  if (!_streamBubbles.has(id)) {
+    _streamBubbles.set(id, {chunks: [], span: {}, div: {classList: {remove() {}}}});
+  }
+  _streamBubbles.get(id).chunks.push(text);
+}
+function appendLinkedText() {}
+function shouldCollapseMessage() { return false; }
+function appendTrustStrip() {}
+function appendUsageStrip() {}
+function addMessageUtilities() {}
+function appendAssistantActions() {}
+""" + finalize + """
+function receive(msg) { switch (msg.type) {
+""" + cases + """
+}}
+const send = (type, turn_id, message) => receive({type, turn_id, message, text: message});
+reset();
+send("chat", undefined, "Background");
+send("chat", "old", "Stale");
+send("chat_stream", "old", "Stale stream");
+send("error", "old", "Stale error");
+send("chat_done", "old");
+send("chat_done", "current");
+assert.equal(terminal, "");
+assert.equal(workflowFocusState.now, "Waiting");
+send("chat", "current", "Actual reply");
+send("chat_done", "current");
+assert.equal(terminal, "Completed");
+assert.equal(workflowFocusState.now, "Actual reply");
+reset();
+send("chat_stream", "current", "Actual ");
+send("chat_stream", "current", "stream");
+send("chat_done", "current");
+assert.equal(terminal, "Completed");
+assert.equal(workflowFocusState.now, "Actual stream");
+reset();
+send("error", "current", "Model unavailable");
+assert.equal(terminal, "Failed");
+assert.equal(workflowFocusState.now, "Model unavailable");
+"""
+    result = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
 
 
 def test_dashboard_blocks_overlapping_manual_chat_sends():

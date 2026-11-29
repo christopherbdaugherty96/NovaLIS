@@ -197,7 +197,10 @@ class NotificationScheduleStore:
                 for item in payload["schedules"]
             ]
             if not include_inactive:
-                schedules = [item for item in schedules if bool(item.get("active"))]
+                schedules = [
+                    item for item in schedules
+                    if bool(item.get("active")) and not self._completed_one_time_occurrence(item)
+                ]
             schedules.sort(key=lambda row: str(row.get("next_run_at") or ""))
             safe_limit = max(1, min(int(limit or 25), 100))
             return ScheduleReadResult(tuple(schedules[:safe_limit]), available=True)
@@ -892,7 +895,8 @@ class NotificationScheduleStore:
 
     def _serialize_schedule(self, item: dict[str, Any], *, now: datetime) -> dict[str, Any]:
         next_run = _from_iso(item.get("next_run_at"))
-        active = bool(item.get("active")) and not self._completed_one_time_occurrence(item)
+        completed = self._completed_one_time_occurrence(item)
+        active = bool(item.get("active")) and not completed
         due = bool(active and next_run and next_run <= now)
         return {
             "id": str(item.get("id") or ""),
@@ -911,12 +915,12 @@ class NotificationScheduleStore:
             "delivery_hold_reason": str(item.get("delivery_hold_reason") or ""),
             "delivery_retry_state": str(item.get("delivery_retry_state") or ""),
             "delivery_held_at": str(item.get("delivery_held_at") or ""),
-            "delivery_authorized": str(
+            "delivery_authorized": not completed and str(
                 dict(item.get("delivery_grant") or {}).get("state") or ""
             )
             == "active",
             "delivery_authorization_status": str(
-                item.get("delivery_authorization_status")
+                "completed" if completed else item.get("delivery_authorization_status")
                 or (
                     "authorized"
                     if str(dict(item.get("delivery_grant") or {}).get("state") or "")

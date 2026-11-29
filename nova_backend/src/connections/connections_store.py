@@ -102,7 +102,7 @@ class ConnectionsStore:
         if provider_id == "calendar":
             from src.skills.calendar import CalendarSkill
 
-            return CalendarSkill._calendar_path() is not None
+            return CalendarSkill.source_is_readable(CalendarSkill._calendar_path())
         return bool(raw_key and entry.get("health_ok") is True)
     SCHEMA_VERSION = "1.0"
 
