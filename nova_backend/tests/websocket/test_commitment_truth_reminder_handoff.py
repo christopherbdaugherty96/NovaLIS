@@ -1005,6 +1005,23 @@ def test_natural_reminder_list_phrases_route_to_authoritative_store(monkeypatch,
 
     assert any("Scheduled Updates" in message for message in _chat_messages(ws))
     assert any(message.get("type") == "notification_schedule" for message in ws.sent_messages)
+
+
+def test_overdue_followup_requires_current_reminder_context(monkeypatch):
+    store = _RecordingScheduleStore()
+    ws = _run_session(monkeypatch, [
+        "Do I have anything overdue?",
+        "Show my reminders",
+        "Do I have anything overdue?",
+    ], store)
+
+    replies = _chat_messages(ws)[-3:]
+    assert "Do you mean overdue reminders" in replies[0]
+    assert "Scheduled Updates" in replies[1]
+    assert "No reminders are due right now." in replies[2]
+    assert not store.created and not store.rescheduled and not store.grants
+
+
 @pytest.mark.parametrize("request_text", [
     "Actually, move it to Friday at 9 AM.",
     "Change that to Friday at 9.",
