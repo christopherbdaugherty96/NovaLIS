@@ -2435,7 +2435,7 @@ function sendTrackedChatRequest(text, channel = "text", invocationSource = "") {
 
 function injectUserText(text, channel = "text") {
   const clean = (text || "").trim();
-  if (!clean) return;
+  if (!clean || manualTurnInFlight || waitingForAssistant) return;
   if (tryRouteLiveHelpCommand(clean, { echoUserMessage: true, updateFocus: true })) return;
   if (channel === "text" && tryHandleLocalPageCommand(clean)) return;
 
