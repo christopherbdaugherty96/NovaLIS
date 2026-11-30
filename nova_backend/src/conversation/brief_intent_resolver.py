@@ -155,6 +155,9 @@ def resolve_brief_intent(text: str, *, news_context_loaded: bool = False) -> Bri
 
     # 2. Single-domain match → high confidence.
     hits = _domain_hits(q)
+    if "calendar" in hits and re.search(r"\bafter (?:that|this|it)\b", q):
+        # A calendar keyword does not resolve a temporal reference.
+        return BriefIntent(capability=None, confidence="low")
     if len(hits) == 1:
         domain, matched = next(iter(hits.items()))
         return BriefIntent(

@@ -175,11 +175,13 @@ def test_next_day_uses_foreground_calendar_date_instead_of_today(monkeypatch, tm
     ws = _ScriptedWebSocket([
         "And the day after that?",
         "What's on my calendar tomorrow?",
+        "Am I free after that?",
         "And the day after that?",
     ])
     asyncio.run(brain_server.websocket_endpoint(ws))
 
-    chat = _chat_messages(ws)[-3:]
+    chat = _chat_messages(ws)[-4:]
     assert "starting point" in chat[0]
     assert "tomorrow" in chat[1].lower()
-    assert "2027-01-01" in chat[2]
+    assert "what date and time range" in chat[2].lower()
+    assert "2027-01-01" in chat[3]

@@ -4097,6 +4097,18 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     tone_domain="system",
                 )
                 continue
+            if (
+                session_state.get("active_brief_item") == "calendar"
+                and not session_state.get("active_calendar_event")
+                and re.search(r"\bafter (?:that|this|it)\b", raw_text, re.IGNORECASE)
+                and re.search(r"\b(?:free|available|busy)\b", raw_text, re.IGNORECASE)
+            ):
+                await _complete_immediate_turn(
+                    "What date and time range should I check for availability?",
+                    remember_response=False,
+                    tone_domain="system",
+                )
+                continue
             if relative_calendar_action == "unavailable":
                 await _complete_immediate_turn(
                     "The active calendar source is unavailable, so I can't verify tomorrow's schedule and won't guess.",
