@@ -1363,7 +1363,6 @@ function appendChatMessage(role, text, messageId = null, confidence = "", sugges
   if (role === "assistant") {
     addMessageUtilities(div, msgText);
     appendAssistantActions(div, text || "", suggestedActions);
-    updateWorkflowFocusFromAssistant(msgText);
   }
 
   chat.appendChild(div);
@@ -1400,6 +1399,9 @@ function finalizeStreamBubble(turnId, usageMeta = null) {
   entry.div.classList.remove("chat-streaming");
 
   const fullText = entry.chunks.join("");
+  if (manualTurnInFlight && turnId === activeManualTurnId) {
+    updateWorkflowFocusFromAssistant(fullText);
+  }
   entry.span.textContent = "";
   appendLinkedText(entry.span, fullText);
 
@@ -1756,9 +1758,9 @@ function renderNewsCategoryPage(categoryKey, bucket) {
   summarizeCategoryBtn.className = "assistant-action-btn";
   summarizeCategoryBtn.textContent = "Quick take";
   summarizeCategoryBtn.addEventListener("click", () => {
+    if (!requestInlineAssistantAction(`summarize ${categoryKey} news`, `Reading ${titleText} and pulling out what matters most.`, "news_surface")) return;
     latestNewsSummaryState.pendingCategories[categoryKey] = true;
     renderNewsCategoryPage(categoryKey, bucket);
-    requestInlineAssistantAction(`summarize ${categoryKey} news`, `Reading ${titleText} and pulling out what matters most.`, "news_surface");
   });
   categoryActions.appendChild(summarizeCategoryBtn);
   const researchCategoryBtn = document.createElement("button");
@@ -2005,9 +2007,9 @@ function renderNewsWidget(items, summaryText = "", categories = null) {
     summarizeBtn.className = "assistant-action-btn";
     summarizeBtn.textContent = "Quick take";
     summarizeBtn.addEventListener("click", () => {
+      if (!requestInlineAssistantAction(`summary of article ${storyIndex}`, `Reading story ${storyIndex} and pulling out the key points.`, "news_surface")) return;
       latestNewsSummaryState.pendingStories[storyIndex] = true;
       renderNewsWidget(latestNewsItems, $("news-summary")?.textContent || "", latestNewsCategories);
-      requestInlineAssistantAction(`summary of article ${storyIndex}`, `Reading story ${storyIndex} and pulling out the key points.`, "news_surface");
     });
     row.appendChild(summarizeBtn);
 
@@ -2353,12 +2355,15 @@ function markManualTurnTerminal(state, reason = "") {
   }
 }
 
+let activeTurnExceedsInputLimit = false;
+
 function clearActiveManualTurn(state = "Completed", reason = "") {
   clearManualTurnTimeout();
   manualTurnInFlight = false;
   manualTurnAssistantSeen = false;
   manualTurnStartedAt = 0;
   activeManualTurnId = "";
+  activeTurnExceedsInputLimit = false;
   waitingForAssistant = false;
   setChatComposerBusy(false);
   setLoadingHint("");
@@ -2401,12 +2406,7 @@ function scheduleManualTurnTimeout(turnId) {
   }, MANUAL_TURN_TIMEOUT_MS);
 }
 
-function injectUserText(text, channel = "text") {
-  const clean = (text || "").trim();
-  if (!clean) return;
-  if (tryRouteLiveHelpCommand(clean, { echoUserMessage: true, updateFocus: true })) return;
-  if (channel === "text" && tryHandleLocalPageCommand(clean)) return;
-
+function beginTrackedChatTurn() {
   manualTurnInFlight = true;
   manualTurnAssistantSeen = false;
   manualTurnStartedAt = Date.now();
@@ -2417,7 +2417,29 @@ function injectUserText(text, channel = "text") {
   suppressWidgetHydrationUntil = manualTurnStartedAt + 30000;
   clearStartupHydrationTimers();
   stopWidgetAutoRefresh();
+}
 
+function sendTrackedChatRequest(text, channel = "text", invocationSource = "") {
+  const normalizedChannel = String(channel).toLowerCase() === "voice" ? "voice" : "text";
+  const payload = {
+    text,
+    channel: normalizedChannel,
+    invocation_source: invocationSource || (normalizedChannel === "voice" ? "voice" : "ui"),
+    turn_id: activeManualTurnId,
+  };
+  // Match the server's UTF-8 frame limit so only an expected untagged rejection
+  // can terminate this turn.
+  activeTurnExceedsInputLimit = new TextEncoder().encode(JSON.stringify(payload)).length > 4096;
+  return safeWSSend(payload, { queueIfUnavailable: true });
+}
+
+function injectUserText(text, channel = "text") {
+  const clean = (text || "").trim();
+  if (!clean || manualTurnInFlight || waitingForAssistant) return;
+  if (tryRouteLiveHelpCommand(clean, { echoUserMessage: true, updateFocus: true })) return;
+  if (channel === "text" && tryHandleLocalPageCommand(clean)) return;
+
+  beginTrackedChatTurn();
   appendChatMessage("user", clean);
   waitingForAssistant = true;
   setChatComposerBusy(true);
@@ -2427,7 +2449,7 @@ function injectUserText(text, channel = "text") {
   updateWorkflowFocusFromUserInput(clean);
   updateWorkflowFocusProgress(loadingHint);
 
-  if (!safeWSSend({ text: clean, channel, turn_id: activeManualTurnId }, { queueIfUnavailable: true })) {
+  if (!sendTrackedChatRequest(clean, channel)) {
     appendChatMessage(
       "assistant",
       "Your message is queued while Nova reconnects. Nothing has run yet. Nova will send it automatically when the connection returns; wait for this status to clear before retrying.",
@@ -2452,6 +2474,7 @@ function stopCurrentTurn() {
   // Stop button is never a no-op while it is shown.
   if (!waitingForAssistant && !manualTurnInFlight) return;
   if (activeManualTurnId) {
+    queuedUserMessages = queuedUserMessages.filter((message) => message.turn_id !== activeManualTurnId);
     abandonedTurns.add(activeManualTurnId);
     if (abandonedTurns.size > 64) {
       abandonedTurns.delete(abandonedTurns.values().next().value);
@@ -2462,6 +2485,12 @@ function stopCurrentTurn() {
   }
   appendChatMessage("assistant", ABANDON_STATUS_MESSAGE, null, "Stopped");
   clearActiveManualTurn("Stopped", "You stopped waiting for the current request.");
+  workflowFocusState.status = "Stopped";
+  workflowFocusState.copy = "You stopped waiting for this request.";
+  workflowFocusState.now = ABANDON_STATUS_MESSAGE;
+  workflowFocusState.next = "Send a new request when you're ready.";
+  workflowFocusState.awaitingResponse = false;
+  renderWorkflowFocusWidget();
   // Reconnect-on-stop. The current socket processes one turn at a time, so it stays
   // blocked on the abandoned turn and cannot accept the next prompt until that turn
   // returns. Abandon this socket and open a fresh, responsive one so the next prompt
@@ -2488,8 +2517,10 @@ function reconnectForStop() {
 function requestInlineAssistantAction(text, statusText = "", invocationSource = "ui_surface") {
   const clean = String(text || "").trim();
   if (!clean) return false;
+  if (manualTurnInFlight || waitingForAssistant) return false;
   if (tryRouteLiveHelpCommand(clean, { echoUserMessage: false, updateFocus: true })) return true;
 
+  beginTrackedChatTurn();
   waitingForAssistant = true;
   setChatComposerBusy(true);
   const loadingHint = statusText || loadingHintForInput(clean);
@@ -2498,14 +2529,13 @@ function requestInlineAssistantAction(text, statusText = "", invocationSource = 
   updateWorkflowFocusFromUserInput(clean);
   updateWorkflowFocusProgress(loadingHint);
 
-  if (!safeWSSend({ text: clean, invocation_source: invocationSource }, { queueIfUnavailable: true })) {
+  if (!sendTrackedChatRequest(clean, "text", invocationSource)) {
     appendChatMessage(
       "assistant",
       "That request is queued while Nova reconnects. Nothing has run yet. Nova will send it automatically when the connection returns; wait for this status to clear before retrying.",
       null,
       "System status",
     );
-    return false;
   }
 
   return true;
@@ -2535,6 +2565,8 @@ function renderUnsupportedWidgetEvent(msg) {
 }
 
 function requestDeepSeekSecondOpinion() {
+  if (manualTurnInFlight || waitingForAssistant) return;
+  beginTrackedChatTurn();
   appendChatMessage("user", "Second opinion");
   waitingForAssistant = true;
   setChatComposerBusy(true);
@@ -2543,7 +2575,7 @@ function requestDeepSeekSecondOpinion() {
   updateWorkflowFocusFromUserInput("Second opinion on the recent exchange");
   updateWorkflowFocusProgress("Checking a second opinion on the recent exchange...");
 
-  if (!safeWSSend({ text: "second opinion", invocation_source: "deepseek_button" }, { queueIfUnavailable: true })) {
+  if (!sendTrackedChatRequest("second opinion", "text", "deepseek_button")) {
     appendChatMessage(
       "assistant",
       "The second-opinion request is queued while Nova reconnects. Nothing has run yet. Nova will send it automatically when the connection returns; wait for this status to clear before retrying.",
@@ -2947,7 +2979,10 @@ function connectWebSocket() {
       case "chat":
         if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
         if (msg.turn_id && _streamBubbles.has(msg.turn_id)) break;
-        if (manualTurnInFlight) manualTurnAssistantSeen = true;
+        if (manualTurnInFlight && msg.turn_id === activeManualTurnId) {
+          manualTurnAssistantSeen = true;
+          updateWorkflowFocusFromAssistant(msg.message);
+        }
         appendChatMessage(
           "assistant",
           msg.message,
@@ -2982,13 +3017,20 @@ function connectWebSocket() {
         }
         break;
       case "chat_done":
-        if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
+        if (manualTurnInFlight && msg.turn_id !== activeManualTurnId) break;
         finalizeStreamBubble(msg.turn_id || "", msg.usage_meta || null);
         if (manualTurnInFlight && !manualTurnAssistantSeen) {
           if (Date.now() - manualTurnStartedAt < 60000) break;
-          clearActiveManualTurn("Completed", "Nova ended the turn without a visible assistant message.");
+          updateWorkflowFocusFromError("Nova ended this request without a visible response.");
+          clearActiveManualTurn("Failed", "Nova ended the turn without a visible assistant message.");
         }
         if (manualTurnInFlight && manualTurnAssistantSeen) {
+          if (workflowFocusState.awaitingResponse) {
+            workflowFocusState.status = "Completed";
+            workflowFocusState.now = "See the result card for this request.";
+            workflowFocusState.awaitingResponse = false;
+            renderWorkflowFocusWidget();
+          }
           clearActiveManualTurn("Completed", "Nova completed the active turn.");
           startWidgetAutoRefresh();
         }
@@ -2998,11 +3040,6 @@ function connectWebSocket() {
           setLoadingHint("");
           setThinkingBar(false);
           markManualTurnTerminal("Completed", "Nova completed the active request.");
-        }
-        if (workflowFocusState.awaitingResponse) {
-          workflowFocusState.status = "Ready";
-          workflowFocusState.awaitingResponse = false;
-          renderWorkflowFocusWidget();
         }
         if (typeof fetchAndRenderReceipts === "function") fetchAndRenderReceipts();
         break;
@@ -3015,7 +3052,7 @@ function connectWebSocket() {
         break;
       case "chat_stream":
         if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
-        if (manualTurnInFlight) manualTurnAssistantSeen = true;
+        if (manualTurnInFlight && msg.turn_id === activeManualTurnId) manualTurnAssistantSeen = true;
         appendStreamChunk(msg.text || "", msg.turn_id || "");
         break;
       case "status":
@@ -3032,9 +3069,16 @@ function connectWebSocket() {
         setThinkingBar(true);
         break;
       case "error":
-        clearActiveManualTurn("Failed", translateError(msg.code, msg.message));
-        appendChatMessage("assistant", translateError(msg.code, msg.message), null, "System status");
-        updateWorkflowFocusFromError(translateError(msg.code, msg.message));
+        {
+          const message = translateError(msg.code, msg.message);
+          const rejectsActiveInput = !msg.turn_id && msg.code === "input_too_long" && activeTurnExceedsInputLimit;
+          appendChatMessage("assistant", message, null, "System status");
+          if (manualTurnInFlight && (msg.turn_id === activeManualTurnId || rejectsActiveInput)) {
+            clearActiveManualTurn("Failed", message);
+            updateWorkflowFocusFromError(message);
+            startWidgetAutoRefresh();
+          }
+        }
         break;
       default:
         renderUnsupportedWidgetEvent(msg);

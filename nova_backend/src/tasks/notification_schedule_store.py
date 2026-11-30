@@ -145,7 +145,10 @@ class NotificationScheduleStore:
             state = self._read_state()
             schedules = list(state.get("schedules") or [])
         if not include_inactive:
-            schedules = [item for item in schedules if bool(item.get("active"))]
+            schedules = [
+                item for item in schedules
+                if bool(item.get("active")) and not self._completed_one_time_occurrence(item)
+            ]
         schedules = sorted(
             schedules,
             key=lambda row: str(row.get("next_run_at") or ""),
@@ -163,6 +166,7 @@ class NotificationScheduleStore:
                 self._serialize_schedule(item, now=current)
                 for item in list(state.get("schedules") or [])
                 if bool(item.get("active"))
+                and not self._completed_one_time_occurrence(item)
                 and (_from_iso(item.get("next_run_at")) or datetime.max.replace(tzinfo=timezone.utc))
                 <= current
             ]
@@ -193,7 +197,10 @@ class NotificationScheduleStore:
                 for item in payload["schedules"]
             ]
             if not include_inactive:
-                schedules = [item for item in schedules if bool(item.get("active"))]
+                schedules = [
+                    item for item in schedules
+                    if bool(item.get("active")) and not self._completed_one_time_occurrence(item)
+                ]
             schedules.sort(key=lambda row: str(row.get("next_run_at") or ""))
             safe_limit = max(1, min(int(limit or 25), 100))
             return ScheduleReadResult(tuple(schedules[:safe_limit]), available=True)
@@ -670,6 +677,7 @@ class NotificationScheduleStore:
             existing_state = str(item.get("delivery_state") or "pending")
             if (
                 not bool(item.get("active"))
+                or self._completed_one_time_occurrence(item)
                 or due_at is None
                 or due_at > current
                 or (existing_occurrence == occurrence_id and existing_state != "pending")
@@ -800,7 +808,7 @@ class NotificationScheduleStore:
             last_surface = str(item.get("last_surface_at") or "").strip()
             next_run_raw = str(item.get("next_run_at") or "").strip()
 
-            if not bool(item.get("active")):
+            if not bool(item.get("active")) or self._completed_one_time_occurrence(item):
                 return self._delivery_policy_result(item, policy, False, "inactive", "Schedule is inactive.")
             if next_run is None or next_run > current:
                 return self._delivery_policy_result(item, policy, False, "not_due", "Schedule is not due yet.")
@@ -876,9 +884,20 @@ class NotificationScheduleStore:
             "inspectability_note": "Schedules are explicit, inspectable, cancellable, and policy-bound.",
         }
 
+    @staticmethod
+    def _completed_one_time_occurrence(item: dict[str, Any]) -> bool:
+        due_at = _from_iso(item.get("next_run_at"))
+        delivered_at = _from_iso(item.get("last_delivered_at"))
+        return bool(
+            item.get("recurrence") == "once"
+            and due_at and delivered_at and delivered_at >= due_at
+        )
+
     def _serialize_schedule(self, item: dict[str, Any], *, now: datetime) -> dict[str, Any]:
         next_run = _from_iso(item.get("next_run_at"))
-        due = bool(next_run and next_run <= now)
+        completed = self._completed_one_time_occurrence(item)
+        active = bool(item.get("active")) and not completed
+        due = bool(active and next_run and next_run <= now)
         return {
             "id": str(item.get("id") or ""),
             "kind": str(item.get("kind") or ""),
@@ -886,7 +905,7 @@ class NotificationScheduleStore:
             "body": str(item.get("body") or ""),
             "command": str(item.get("command") or ""),
             "recurrence": str(item.get("recurrence") or ""),
-            "active": bool(item.get("active")),
+            "active": active,
             "next_run_at": str(item.get("next_run_at") or ""),
             "last_surface_at": str(item.get("last_surface_at") or ""),
             "last_delivery_attempt_at": str(item.get("last_delivery_attempt_at") or ""),
@@ -896,12 +915,12 @@ class NotificationScheduleStore:
             "delivery_hold_reason": str(item.get("delivery_hold_reason") or ""),
             "delivery_retry_state": str(item.get("delivery_retry_state") or ""),
             "delivery_held_at": str(item.get("delivery_held_at") or ""),
-            "delivery_authorized": str(
+            "delivery_authorized": not completed and str(
                 dict(item.get("delivery_grant") or {}).get("state") or ""
             )
             == "active",
             "delivery_authorization_status": str(
-                item.get("delivery_authorization_status")
+                "completed" if completed else item.get("delivery_authorization_status")
                 or (
                     "authorized"
                     if str(dict(item.get("delivery_grant") or {}).get("state") or "")

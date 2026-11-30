@@ -90,6 +90,29 @@ def _messages_sent_to_model(monkeypatch, query, context):
     return captured["messages"]
 
 
+def test_model_failure_does_not_publish_replacement_conversation_context(monkeypatch):
+    skill = GeneralChatSkill()
+    prior = {
+        "current_topic": "rent increase",
+        "presentation_preference": "concise",
+    }
+    session_state = {"conversation_context": dict(prior)}
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("model offline")
+
+    monkeypatch.setattr(general_chat_module, "generate_chat", unavailable)
+    monkeypatch.setattr(skill, "_local_conceptual_fallback", lambda *_: None)
+    result = asyncio.run(
+        skill.handle("What are my options?", context=[], session_state=session_state)
+    )
+
+    assert result is not None and not result.success
+    assert "currently unavailable" in result.message
+    assert "conversation_context" not in result.data
+    assert session_state["conversation_context"] == prior
+
+
 def test_rent_followup_is_sent_as_real_complete_turns(monkeypatch):
     context = [
         {"role": "user", "content": "My landlord proposed a 12% rent increase."},

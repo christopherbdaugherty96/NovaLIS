@@ -119,7 +119,7 @@ if (connectCalls !== 1) throw new Error("hidden timeout callback connected");
 def test_dashboard_hydration_dispatch_includes_ui_invocation_source():
     source = CHAT_NEWS_PATH.read_text(encoding="utf-8")
     assert 'function requestInlineAssistantAction(text, statusText = "", invocationSource = "ui_surface")' in source
-    assert 'safeWSSend({ text: clean, invocation_source: invocationSource }, { queueIfUnavailable: true })' in source
+    assert 'sendTrackedChatRequest(clean, "text", invocationSource)' in source
 
 
 def test_dashboard_handles_run_status_websocket_events():
@@ -144,13 +144,197 @@ def test_dashboard_pauses_widget_hydration_during_manual_chat_turn():
 
 def test_dashboard_does_not_clear_manual_turn_until_assistant_reply_arrives():
     source = CHAT_NEWS_PATH.read_text(encoding="utf-8")
+    node = os.environ.get("NODE_EXE") or shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for dashboard turn behavior coverage")
 
-    assert "if (manualTurnInFlight) manualTurnAssistantSeen = true;" in source
-    assert "function widgetMessageMatchesActiveManualTurn(msg)" in source
-    assert "if (widgetMessageMatchesActiveManualTurn(msg)) manualTurnAssistantSeen = true;" in source
-    assert "if (manualTurnInFlight && !manualTurnAssistantSeen)" in source
-    assert "Date.now() - manualTurnStartedAt < 60000" in source
-    assert "startWidgetAutoRefresh();" in source
+    cases = "\n".join(
+        re.search(rf'      case "{kind}":.*?(?=^      (?:case |default:))', source, re.S | re.M)[0]
+        for kind in ("chat", "chat_done", "chat_stream", "error")
+    )
+    helpers = "\n".join(
+        _extract_js_function(source, name)
+        for name in (
+            "finalizeStreamBubble", "clearActiveManualTurn", "beginTrackedChatTurn",
+            "sendTrackedChatRequest", "stopCurrentTurn", "requestInlineAssistantAction",
+            "requestDeepSeekSecondOpinion",
+        )
+    )
+    abandon_guard = next(line for line in source.splitlines() if "abandonedTurns.has(msg.turn_id)" in line)
+    quick_take_handlers = "\n".join(
+        re.search(rf'{button}\.addEventListener\("click", (\(\) => \{{.*?\n\s*\}})\);', source, re.S)[1]
+        .join((f"const {button}Click = ", ";"))
+        for button in ("summarizeBtn", "summarizeCategoryBtn")
+    )
+    script = """
+const assert = require("node:assert/strict");
+let activeManualTurnId, manualTurnInFlight, manualTurnAssistantSeen, manualTurnStartedAt;
+let workflowFocusState, waitingForAssistant, terminal;
+let activeTurnExceedsInputLimit, manualTurnTerminalState, suppressWidgetHydrationUntil, composerBusy;
+let manualTurnCounter = 0, queuedUserMessages = [], sent = [];
+let simulateQueue = false;
+const abandonedTurns = new Set();
+const ABANDON_STATUS_MESSAGE = "Stopped waiting.";
+const _streamBubbles = new Map();
+function reset() {
+  activeManualTurnId = "current";
+  manualTurnInFlight = true;
+  manualTurnAssistantSeen = false;
+  manualTurnStartedAt = Date.now();
+  workflowFocusState = {awaitingResponse: true, now: "Waiting"};
+  waitingForAssistant = false;
+  activeTurnExceedsInputLimit = false;
+  composerBusy = false;
+  terminal = "";
+  _streamBubbles.clear();
+}
+function markManualTurnTerminal(status) { terminal = status; }
+function clearManualTurnTimeout() {}
+function scheduleManualTurnTimeout() {}
+function clearStartupHydrationTimers() {}
+function stopWidgetAutoRefresh() {}
+function setChatComposerBusy(busy) { composerBusy = busy; }
+function setLoadingHint() {}
+function setThinkingBar() {}
+function reconnectForStop() {}
+function tryRouteLiveHelpCommand() { return false; }
+function loadingHintForInput() { return "Loading"; }
+function updateWorkflowFocusProgress() {}
+function updateWorkflowFocusFromUserInput() { workflowFocusState = {awaitingResponse: true, now: "Loading"}; }
+function safeWSSend(payload) { sent.push(payload); return !simulateQueue; }
+function updateWorkflowFocusFromAssistant(message) {
+  if (workflowFocusState.awaitingResponse) {
+    workflowFocusState.now = message;
+    workflowFocusState.awaitingResponse = false;
+  }
+}
+function updateWorkflowFocusFromError(message) { updateWorkflowFocusFromAssistant(message); }
+function appendChatMessage() {}
+function startWidgetAutoRefresh() {}
+function renderWorkflowFocusWidget() {}
+function translateError(_code, message) { return message; }
+function appendStreamChunk(text, id) {
+  if (!_streamBubbles.has(id)) {
+    _streamBubbles.set(id, {chunks: [], span: {}, div: {classList: {remove() {}}}});
+  }
+  _streamBubbles.get(id).chunks.push(text);
+}
+function appendLinkedText() {}
+function shouldCollapseMessage() { return false; }
+function appendTrustStrip() {}
+function appendUsageStrip() {}
+function addMessageUtilities() {}
+function appendAssistantActions() {}
+""" + helpers + "\n" + quick_take_handlers + """
+function receive(msg) {
+""" + abandon_guard + """
+switch (msg.type) {
+""" + cases + """
+}}
+const send = (type, turn_id, message, code) => receive({type, turn_id, message, text: message, code});
+reset();
+send("chat", undefined, "Background");
+send("chat", "old", "Stale");
+send("chat_stream", "old", "Stale stream");
+send("error", "old", "Stale error");
+send("chat_done", "old");
+send("chat_done", "current");
+assert.equal(terminal, "");
+assert.equal(workflowFocusState.now, "Waiting");
+send("chat", "current", "Actual reply");
+send("chat_done", "current");
+assert.equal(terminal, "Completed");
+assert.equal(workflowFocusState.now, "Actual reply");
+reset();
+send("chat_stream", "current", "Actual ");
+send("chat_stream", "current", "stream");
+send("chat_done", "current");
+assert.equal(terminal, "Completed");
+assert.equal(workflowFocusState.now, "Actual stream");
+reset();
+send("error", "current", "Model unavailable");
+assert.equal(terminal, "Failed");
+assert.equal(workflowFocusState.now, "Model unavailable");
+
+reset();
+setChatComposerBusy(true);
+sendTrackedChatRequest("Short");
+send("error", undefined, "Unrelated oversized frame", "input_too_long");
+assert.equal(composerBusy, true);
+sendTrackedChatRequest("é".repeat(2100));
+send("error", undefined, "Unrelated error", "invalid_json");
+send("error", "old", "Old rejection", "input_too_long");
+assert.equal(composerBusy, true);
+send("error", undefined, "Input rejected", "input_too_long");
+assert.equal(terminal, "Failed");
+assert.equal(composerBusy, false);
+assert.equal(workflowFocusState.now, "Input rejected");
+
+for (const [start, source] of [
+  [() => requestInlineAssistantAction("summary of article 1"), "ui_surface"],
+  [requestDeepSeekSecondOpinion, "deepseek_button"],
+]) {
+  reset();
+  clearActiveManualTurn();
+  start();
+  const id = sent.at(-1).turn_id;
+  assert.ok(id);
+  assert.equal(sent.at(-1).invocation_source, source);
+  send("chat", undefined, "Background");
+  send("chat", "old", "Stale");
+  send("chat_done", undefined);
+  assert.equal(workflowFocusState.now, "Loading");
+  send("chat", id, "Actual inline response");
+  send("chat_done", id);
+  assert.equal(workflowFocusState.now, "Actual inline response");
+  assert.equal(composerBusy, false);
+  start();
+  send("error", sent.at(-1).turn_id, "Inline request failed");
+  assert.equal(workflowFocusState.now, "Inline request failed");
+  assert.equal(composerBusy, false);
+}
+
+reset();
+queuedUserMessages = [{turn_id: "current"}, {turn_id: "other"}];
+stopCurrentTurn();
+assert.equal(workflowFocusState.status, "Stopped");
+assert.equal(workflowFocusState.awaitingResponse, false);
+assert.equal(composerBusy, false);
+assert.deepEqual(queuedUserMessages, [{turn_id: "other"}]);
+send("chat", "current", "Abandoned reply");
+send("chat_done", "current");
+send("error", undefined, "Unrelated error", "invalid_json");
+assert.equal(workflowFocusState.now, ABANDON_STATUS_MESSAGE);
+assert.equal(terminal, "Stopped");
+
+const storyIndex = 1, categoryKey = "tech", titleText = "Tech", bucket = {};
+const latestNewsItems = [], latestNewsCategories = {};
+const latestNewsSummaryState = {pendingStories: {}, pendingCategories: {}};
+const $ = () => null;
+let renders = 0;
+function renderNewsWidget() { renders += 1; }
+function renderNewsCategoryPage() { renders += 1; }
+reset();
+const priorSendCount = sent.length;
+summarizeBtnClick();
+summarizeCategoryBtnClick();
+assert.equal(sent.length, priorSendCount);
+assert.equal(renders, 0);
+assert.deepEqual(latestNewsSummaryState, {pendingStories: {}, pendingCategories: {}});
+clearActiveManualTurn();
+summarizeBtnClick();
+assert.equal(latestNewsSummaryState.pendingStories[storyIndex], true);
+assert.equal(sent.at(-1).text, "summary of article 1");
+assert.equal(renders, 1);
+clearActiveManualTurn();
+simulateQueue = true;
+summarizeCategoryBtnClick();
+assert.equal(latestNewsSummaryState.pendingCategories[categoryKey], true);
+assert.equal(sent.at(-1).text, "summarize tech news");
+assert.equal(renders, 2);
+"""
+    result = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
 
 
 def test_dashboard_blocks_overlapping_manual_chat_sends():

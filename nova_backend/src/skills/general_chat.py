@@ -1858,7 +1858,11 @@ class GeneralChatSkill(BaseSkill):
         except Exception:
             fallback = self._local_conceptual_fallback(normalized_query, session_state)
             if not fallback:
-                return None
+                return SkillResult(
+                    success=False,
+                    message="This request needs the local AI model, which is currently unavailable.",
+                    skill=self.name,
+                )
             payload = self.formatter.format_payload(fallback, mode=mode)
             conversation_context = self._next_conversation_context(
                 query=normalized_query,
@@ -2009,8 +2013,9 @@ class GeneralChatSkill(BaseSkill):
             session_state=session_state,
             on_chunk=on_chunk,
         )
-        if local is None:
-            return None
+        if local is None or not local.success:
+            # A failed model turn has no new conversation state to publish.
+            return local
 
         current_conversation = dict((local.data or {}).get("conversation_context") or {})
         local_message = self.formatter.with_conversational_initiative(

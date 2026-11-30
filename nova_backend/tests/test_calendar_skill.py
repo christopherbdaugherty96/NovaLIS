@@ -34,7 +34,21 @@ def test_calendar_skill_reports_read_failure_as_unsuccessful(monkeypatch, tmp_pa
     assert result.message == "Calendar data is currently unavailable."
     widget = result.widget_data or {}
     assert widget["status"] == "unavailable"
-    assert widget["connected"] is True
+    assert widget["connected"] is False
+
+
+def test_existing_invalid_utf8_calendar_is_not_ready(monkeypatch, tmp_path):
+    from src.connections.connections_store import ConnectionsStore
+
+    path = tmp_path / "calendar.ics"
+    path.write_bytes(b"BEGIN:VCALENDAR\n\xff\nEND:VCALENDAR\n")
+    monkeypatch.setenv("NOVA_CALENDAR_ICS_PATH", str(path))
+    store = ConnectionsStore(tmp_path / "connections.json")
+    calendar = next(row for row in store.snapshot() if row["id"] == "calendar")
+    result = asyncio.run(CalendarSkill().handle("calendar"))
+    assert not calendar["connected"]
+    assert not result.success
+    assert result.widget_data["status"] == "unavailable"
 
 
 def test_calendar_skill_valid_empty_day_remains_successful(monkeypatch, tmp_path):

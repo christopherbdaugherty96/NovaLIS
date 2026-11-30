@@ -77,6 +77,7 @@ def _agent_setup_snapshot(deps, agent_snapshot: dict[str, Any]) -> dict[str, Any
     model_status, model_note, model_hint, model_ready = deps.OSDiagnosticsExecutor._model_status_details()
     weather_configured = bool(str(os.getenv("WEATHER_API_KEY") or "").strip())
     calendar_path = CalendarSkill._calendar_path()
+    calendar_ready = CalendarSkill.source_is_readable(calendar_path)
 
     templates = [dict(item or {}) for item in list(agent_snapshot.get("templates") or [])]
     runnable_templates = [
@@ -137,14 +138,15 @@ def _agent_setup_snapshot(deps, agent_snapshot: dict[str, Any]) -> dict[str, Any
         {
             "id": "calendar",
             "label": "Calendar source",
-            "status": "ready" if calendar_path else "not_connected",
-            "status_label": "Ready" if calendar_path else "Optional",
+            "status": "ready" if calendar_ready else "unavailable" if calendar_path else "not_connected",
+            "status_label": "Ready" if calendar_ready else "Unavailable" if calendar_path else "Optional",
             "summary": (
                 f"Calendar snapshots are connected through {calendar_path.name}."
-                if calendar_path
+                if calendar_ready
+                else "The configured calendar source could not be read." if calendar_path
                 else "Calendar is optional and becomes available after NOVA_CALENDAR_ICS_PATH points to a local .ics file."
             ),
-            "ready": bool(calendar_path),
+            "ready": calendar_ready,
         },
         {
             "id": "news",
@@ -228,7 +230,7 @@ def _agent_setup_snapshot(deps, agent_snapshot: dict[str, Any]) -> dict[str, Any
         "summary": setup_summary,
         "local_model_ready": bool(model_ready),
         "weather_provider_configured": weather_configured,
-        "calendar_connected": bool(calendar_path),
+        "calendar_connected": calendar_ready,
         "remote_bridge_enabled": False,
         "remote_bridge_token_configured": False,
         "remote_bridge_alpha0_disabled": True,

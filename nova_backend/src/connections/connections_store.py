@@ -97,6 +97,13 @@ def _mask_key(key: str) -> str:
 class ConnectionsStore:
     """Persists provider keys and health-check results."""
 
+    @staticmethod
+    def _is_connected(provider_id: str, raw_key: str, entry: dict[str, Any]) -> bool:
+        if provider_id == "calendar":
+            from src.skills.calendar import CalendarSkill
+
+            return CalendarSkill.source_is_readable(CalendarSkill._calendar_path())
+        return bool(raw_key and entry.get("health_ok") is True)
     SCHEMA_VERSION = "1.0"
 
     def __init__(self, path: str | Path | None = None) -> None:
@@ -132,7 +139,7 @@ class ConnectionsStore:
             # A persisted key is not a verified connection until a health check
             # succeeds. ``None`` is the intentional unverified state after a
             # save or on first load; it must not be presented as connected.
-            is_connected = bool(raw_key and entry.get("health_ok") is True)
+            is_connected = self._is_connected(pid, raw_key, entry)
             result.append({
                 "id": pid,
                 "label": meta["label"],
@@ -379,7 +386,7 @@ class ConnectionsStore:
                 "stored" if raw_key else "environment" if environment_configured else "none"
             ),
             "key_hint": _mask_key(raw_key) if raw_key else "",
-            "connected": bool(raw_key and entry.get("health_ok") is True),
+            "connected": self._is_connected(provider_id, raw_key, entry),
             "health_ok": entry.get("health_ok"),
             "health_detail": entry.get("health_detail") or "",
             "last_checked": entry.get("last_checked") or "",

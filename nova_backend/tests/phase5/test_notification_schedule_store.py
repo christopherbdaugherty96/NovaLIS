@@ -1,7 +1,38 @@
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.tasks.notification_schedule_store import NotificationScheduleStore
+
+
+def test_delivered_legacy_reminder_is_completed_without_rewriting_history(tmp_path):
+    path = tmp_path / "schedules.json"
+    row = {
+        "id": "legacy",
+        "kind": "reminder",
+        "title": "Check in",
+        "body": "Check in",
+        "active": True,
+        "recurrence": "once",
+        "next_run_at": "2026-08-20T18:00:00+00:00",
+        "last_delivered_at": "2026-08-30T16:11:00+00:00",
+        "last_delivery_outcome": "needs_confirmation",
+        "delivery_authorization_status": "needs_confirmation",
+    }
+    path.write_text(json.dumps({"schedules": [row]}), encoding="utf-8")
+    before = path.read_bytes()
+    store = NotificationScheduleStore(path)
+    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    assert store.summarize(now=now)["due_count"] == 0
+    assert store.list_due_schedules(now=now) == []
+    assert store.list_schedules() == []
+    assert store.read_schedules().schedules == ()
+    historical = store.read_schedules(include_inactive=True).schedules[0]
+    view = store._serialize_schedule(historical, now=now)
+    assert view["delivery_authorization_status"] == "completed"
+    assert view["last_delivered_at"] == row["last_delivered_at"]
+    assert not view["active"] and not view["due"] and not view["delivery_authorized"]
+    assert path.read_bytes() == before
 
 
 def test_read_schedules_reports_corrupt_state_as_unavailable(tmp_path):
