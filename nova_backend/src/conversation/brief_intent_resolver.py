@@ -61,7 +61,6 @@ _CALENDAR_TERMS = (
     "busy",
     "schedule",
     "scheduled",
-    "after that",
 )
 _NEWS_TERMS = ("anything happening", "headlines", "what should i know", "what matters today")
 

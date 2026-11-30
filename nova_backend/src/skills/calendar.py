@@ -75,6 +75,9 @@ class CalendarSkill(BaseSkill):
         q = (query or "").strip().lower()
         now = local_now if local_now is not None else datetime.now().astimezone()
         today = now.date()
+        if q.startswith("calendar on "):
+            target = date.fromisoformat(q.removeprefix("calendar on "))
+            return ("date", target, target)
         if "tomorrow" in q:
             tomorrow = today + timedelta(days=1)
             return ("tomorrow", tomorrow, tomorrow)
@@ -265,6 +268,7 @@ class CalendarSkill(BaseSkill):
                 skill=self.name,
             )
 
+        scope = "date" if query.startswith("calendar on ") else "today"
         try:
             scope, start_date, end_date = self._scope_from_query(query)
             events = self._read_events_for_range(path, start_date, end_date)
@@ -285,20 +289,31 @@ class CalendarSkill(BaseSkill):
                 skill=self.name,
             )
 
-        summary, message = self._build_schedule_copy(scope, events)
+        if scope == "date":
+            summary = (
+                "; ".join(self._brief_for_event(item, include_day=False) for item in events[:3])
+                if events else "No events scheduled."
+            )
+            if len(events) > 3:
+                summary += f"; +{len(events) - 3} more"
+            message = f"Calendar for {start_date.isoformat()}: {summary}"
+        else:
+            summary, message = self._build_schedule_copy(scope, events)
+        widget = self._widget_payload(
+            summary=message if scope == "date" else summary,
+            events=events,
+            connected=True,
+            status="ok",
+            scope=scope,
+            source_label=path.name,
+        )
+        if start_date == end_date:
+            widget["date"] = start_date.isoformat()
 
         return SkillResult(
             success=True,
             message=message,
             data={"connected": True, "events": events, "source_label": path.name, "setup_hint": "", "scope": scope},
-            widget_data=self._widget_payload(
-                summary=summary,
-                events=events,
-                connected=True,
-                status="ok",
-                scope=scope,
-                source_label=path.name,
-                setup_hint="",
-            ),
+            widget_data=widget,
             skill=self.name,
         )

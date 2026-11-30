@@ -6,7 +6,7 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -195,6 +195,10 @@ _RELATIVE_TOMORROW_FOLLOWUP_RE = re.compile(
     r"^\s*(?:and\s+)?what\s+about\s+tomorrow\s*[?!.]*\s*$",
     re.IGNORECASE,
 )
+_RELATIVE_NEXT_DAY_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?(?:the\s+)?(?:next day|day after that)\s*[?!.]*\s*$",
+    re.IGNORECASE,
+)
 
 
 def calendar_relative_followup_action(text: str, session_state: dict[str, Any] | None) -> str:
@@ -204,7 +208,9 @@ def calendar_relative_followup_action(text: str, session_state: dict[str, Any] |
     surface. Other active domains keep their existing routing. With no active
     domain the reference is ambiguous; an unavailable calendar fails closed.
     """
-    if not _RELATIVE_TOMORROW_FOLLOWUP_RE.fullmatch(str(text or "")):
+    raw = str(text or "")
+    next_day = bool(_RELATIVE_NEXT_DAY_FOLLOWUP_RE.fullmatch(raw))
+    if not next_day and not _RELATIVE_TOMORROW_FOLLOWUP_RE.fullmatch(raw):
         return ""
 
     state = dict(session_state or {})
@@ -212,9 +218,16 @@ def calendar_relative_followup_action(text: str, session_state: dict[str, Any] |
     if active_domain in {"weather", "news", "awareness_brief"}:
         return ""
     if not active_domain:
-        return "clarify"
+        return "clarify_date" if next_day else "clarify"
     if active_domain != "calendar":
         return ""
+
+    if next_day:
+        try:
+            target = date.fromisoformat(str(state.get("active_calendar_date") or "")) + timedelta(days=1)
+        except (ValueError, OverflowError):
+            return "clarify_date"
+        return f"calendar on {target.isoformat()}"
 
     widget = state.get("brief_calendar")
     if not isinstance(widget, dict):
@@ -4077,6 +4090,13 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     tone_domain="system",
                 )
                 continue
+            if relative_calendar_action == "clarify_date":
+                await _complete_immediate_turn(
+                    "Which date should I use as the starting point for your calendar?",
+                    remember_response=False,
+                    tone_domain="system",
+                )
+                continue
             if relative_calendar_action == "unavailable":
                 await _complete_immediate_turn(
                     "The active calendar source is unavailable, so I can't verify tomorrow's schedule and won't guess.",
@@ -4090,7 +4110,9 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 if relative_calendar_action == "tomorrow"
                 else lowered
             )
-            if calendar_command in {
+            if relative_calendar_action.startswith("calendar on "):
+                calendar_command = relative_calendar_action
+            if relative_calendar_action.startswith("calendar on ") or calendar_command in {
                 "calendar",
                 "calendar update",
                 "agenda",

@@ -36,7 +36,6 @@ def _resolve(text: str, *, news_loaded: bool = False) -> BriefIntent:
         ("tomorrow's schedule", "calendar", "agenda for tomorrow"),
         ("what do I have scheduled tomorrow?", "calendar", "agenda for tomorrow"),
         ("what is my upcoming schedule?", "calendar", "upcoming events"),
-        ("am I free after that?", "calendar", "agenda for today"),
         ("what are my plans?", "calendar", "agenda for today"),
         ("anything happening?", "news", "news"),
         ("what should I know today?", "news", "news"),

@@ -323,6 +323,11 @@ def store_brief_widget(
         _validate_active_calendar_event(session_state, events)
         if set_focus:
             session_state["active_brief_item"] = "calendar"
+            session_state["active_calendar_date"] = (
+                widget.get("date")
+                if widget.get("status") == "ok" and widget.get("connected") is True
+                else None
+            )
 
 
 def store_awareness_brief_surface(
