@@ -1758,9 +1758,9 @@ function renderNewsCategoryPage(categoryKey, bucket) {
   summarizeCategoryBtn.className = "assistant-action-btn";
   summarizeCategoryBtn.textContent = "Quick take";
   summarizeCategoryBtn.addEventListener("click", () => {
+    if (!requestInlineAssistantAction(`summarize ${categoryKey} news`, `Reading ${titleText} and pulling out what matters most.`, "news_surface")) return;
     latestNewsSummaryState.pendingCategories[categoryKey] = true;
     renderNewsCategoryPage(categoryKey, bucket);
-    requestInlineAssistantAction(`summarize ${categoryKey} news`, `Reading ${titleText} and pulling out what matters most.`, "news_surface");
   });
   categoryActions.appendChild(summarizeCategoryBtn);
   const researchCategoryBtn = document.createElement("button");
@@ -2007,9 +2007,9 @@ function renderNewsWidget(items, summaryText = "", categories = null) {
     summarizeBtn.className = "assistant-action-btn";
     summarizeBtn.textContent = "Quick take";
     summarizeBtn.addEventListener("click", () => {
+      if (!requestInlineAssistantAction(`summary of article ${storyIndex}`, `Reading story ${storyIndex} and pulling out the key points.`, "news_surface")) return;
       latestNewsSummaryState.pendingStories[storyIndex] = true;
       renderNewsWidget(latestNewsItems, $("news-summary")?.textContent || "", latestNewsCategories);
-      requestInlineAssistantAction(`summary of article ${storyIndex}`, `Reading story ${storyIndex} and pulling out the key points.`, "news_surface");
     });
     row.appendChild(summarizeBtn);
 
@@ -2536,7 +2536,6 @@ function requestInlineAssistantAction(text, statusText = "", invocationSource = 
       null,
       "System status",
     );
-    return false;
   }
 
   return true;

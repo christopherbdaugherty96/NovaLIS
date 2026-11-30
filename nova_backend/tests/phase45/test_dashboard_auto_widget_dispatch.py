@@ -161,12 +161,18 @@ def test_dashboard_does_not_clear_manual_turn_until_assistant_reply_arrives():
         )
     )
     abandon_guard = next(line for line in source.splitlines() if "abandonedTurns.has(msg.turn_id)" in line)
+    quick_take_handlers = "\n".join(
+        re.search(rf'{button}\.addEventListener\("click", (\(\) => \{{.*?\n\s*\}})\);', source, re.S)[1]
+        .join((f"const {button}Click = ", ";"))
+        for button in ("summarizeBtn", "summarizeCategoryBtn")
+    )
     script = """
 const assert = require("node:assert/strict");
 let activeManualTurnId, manualTurnInFlight, manualTurnAssistantSeen, manualTurnStartedAt;
 let workflowFocusState, waitingForAssistant, terminal;
 let activeTurnExceedsInputLimit, manualTurnTerminalState, suppressWidgetHydrationUntil, composerBusy;
 let manualTurnCounter = 0, queuedUserMessages = [], sent = [];
+let simulateQueue = false;
 const abandonedTurns = new Set();
 const ABANDON_STATUS_MESSAGE = "Stopped waiting.";
 const _streamBubbles = new Map();
@@ -195,7 +201,7 @@ function tryRouteLiveHelpCommand() { return false; }
 function loadingHintForInput() { return "Loading"; }
 function updateWorkflowFocusProgress() {}
 function updateWorkflowFocusFromUserInput() { workflowFocusState = {awaitingResponse: true, now: "Loading"}; }
-function safeWSSend(payload) { sent.push(payload); return true; }
+function safeWSSend(payload) { sent.push(payload); return !simulateQueue; }
 function updateWorkflowFocusFromAssistant(message) {
   if (workflowFocusState.awaitingResponse) {
     workflowFocusState.now = message;
@@ -219,7 +225,7 @@ function appendTrustStrip() {}
 function appendUsageStrip() {}
 function addMessageUtilities() {}
 function appendAssistantActions() {}
-""" + helpers + """
+""" + helpers + "\n" + quick_take_handlers + """
 function receive(msg) {
 """ + abandon_guard + """
 switch (msg.type) {
@@ -300,6 +306,32 @@ send("chat_done", "current");
 send("error", undefined, "Unrelated error", "invalid_json");
 assert.equal(workflowFocusState.now, ABANDON_STATUS_MESSAGE);
 assert.equal(terminal, "Stopped");
+
+const storyIndex = 1, categoryKey = "tech", titleText = "Tech", bucket = {};
+const latestNewsItems = [], latestNewsCategories = {};
+const latestNewsSummaryState = {pendingStories: {}, pendingCategories: {}};
+const $ = () => null;
+let renders = 0;
+function renderNewsWidget() { renders += 1; }
+function renderNewsCategoryPage() { renders += 1; }
+reset();
+const priorSendCount = sent.length;
+summarizeBtnClick();
+summarizeCategoryBtnClick();
+assert.equal(sent.length, priorSendCount);
+assert.equal(renders, 0);
+assert.deepEqual(latestNewsSummaryState, {pendingStories: {}, pendingCategories: {}});
+clearActiveManualTurn();
+summarizeBtnClick();
+assert.equal(latestNewsSummaryState.pendingStories[storyIndex], true);
+assert.equal(sent.at(-1).text, "summary of article 1");
+assert.equal(renders, 1);
+clearActiveManualTurn();
+simulateQueue = true;
+summarizeCategoryBtnClick();
+assert.equal(latestNewsSummaryState.pendingCategories[categoryKey], true);
+assert.equal(sent.at(-1).text, "summarize tech news");
+assert.equal(renders, 2);
 """
     result = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
