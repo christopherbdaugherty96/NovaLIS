@@ -392,7 +392,7 @@ def test_real_session_does_not_substitute_an_unverified_fallback_model(monkeypat
     serialized = " ".join(_chat_messages(ws)).lower()
     assert "fallback answered truthfully" not in serialized
     assert "fallback:test" not in serialized
-    assert "didn't match that" in serialized
+    assert "needs the local ai model, which is currently unavailable" in serialized
 
 
 def test_presence_mode_deterministic_turn_keeps_extended_timeline(monkeypatch):
