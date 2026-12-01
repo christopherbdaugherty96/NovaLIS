@@ -1813,7 +1813,11 @@ class GeneralChatSkill(BaseSkill):
                 text = fallback
                 model_generated = False
             elif not text:
-                text = ResponseFormatter.friendly_fallback()
+                return SkillResult(
+                    success=False,
+                    message="This request needs the local AI model, which is currently unavailable.",
+                    skill=self.name,
+                )
             if self._is_geopolitical_query(normalized_query) and self._is_blanket_refusal(text):
                 text = self._safe_geopolitical_fallback(normalized_query)
                 model_generated = False
