@@ -3290,7 +3290,7 @@ function getConnectionHealthyCount() {
 function buildConnectionsSummaryCopy() {
   const stats = getConnectionCardStats();
   if (!stats.loaded) {
-    return "Connect your API keys so Nova can access web search, news, weather, and cloud reasoning. All keys stay on this device.";
+    return "Connection status is loading.";
   }
   if (!stats.configuredCount) {
     return "Nova is ready to stay local-first. Add connections only when you want live search, weather, news, calendar, or cloud reasoning.";
@@ -3304,7 +3304,7 @@ function buildConnectionsSummaryCopy() {
   if (stats.unverifiedCount) {
     return `${stats.connectedCount} connection${stats.connectedCount === 1 ? "" : "s"} verified and ${stats.unverifiedCount} configured but not verified. Open a card below to review the available setup.`;
   }
-  return `${stats.connectedCount} connection${stats.connectedCount === 1 ? "" : "s"} healthy. These connections stay on this device and can be reviewed or disconnected any time.`;
+  return `${stats.connectedCount} connection${stats.connectedCount === 1 ? "" : "s"} healthy. Review or remove saved settings in the cards below.`;
 }
 
 async function loadConnectionsData() {
@@ -3370,11 +3370,11 @@ function _buildConnectionCard(provider) {
 
   const stateClass = isConnected ? "conn-card--connected" : hasKey || isConfigured ? "conn-card--needed" : "conn-card--setup";
   const stateLabel = isConnected
-    ? "Connected"
+    ? (provider.kind === "file_path" ? "Available locally" : "Verified")
     : hasKey && provider.health_ok === false
-      ? "Needs attention"
+      ? "Unavailable"
       : hasKey && provider.health_ok === null
-      ? "Needs verification"
+      ? "Configured · unverified"
       : hasKey
         ? "Key saved"
         : isConfigured
@@ -3436,7 +3436,6 @@ function _buildConnectionCard(provider) {
   // Key input area (shown for non-connected cards, or toggled by Connect button)
   const inputSection = document.createElement("div");
   inputSection.dataset.inputSection = "1";
-  inputSection.hidden = isConnected;  // connected cards start with input hidden
 
   const inputRow = document.createElement("div");
   inputRow.className = "conn-card-input-row";
@@ -3460,76 +3459,31 @@ function _buildConnectionCard(provider) {
 
   card.appendChild(inputSection);
 
-  // Actions
   const actions = document.createElement("div");
   actions.className = "conn-card-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "conn-card-btn conn-card-btn--primary";
+  saveBtn.textContent = provider.kind === "file_path" ? "Save Path" : "Save Key";
+  saveBtn.addEventListener("click", () => _saveConnection(card, provider.id, keyInput));
+  actions.appendChild(saveBtn);
 
-  if (isConnected) {
-    // Test button
+  if (hasKey) {
     const testBtn = document.createElement("button");
     testBtn.type = "button";
     testBtn.className = "conn-card-btn";
-    testBtn.textContent = "Test connection";
+    testBtn.textContent = "Test Connection";
     testBtn.addEventListener("click", () => _testConnection(card, provider.id));
     actions.appendChild(testBtn);
+  }
 
-    // Disconnect button
+  if (hasKey) {
     const disconnectBtn = document.createElement("button");
     disconnectBtn.type = "button";
     disconnectBtn.className = "conn-card-btn conn-card-btn--danger";
-    disconnectBtn.textContent = "Disconnect";
+    disconnectBtn.textContent = "Remove";
     disconnectBtn.addEventListener("click", () => _disconnectProvider(provider.id));
     actions.appendChild(disconnectBtn);
-  } else if (hasKey) {
-    // Key exists but health failed — show re-save + test
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "conn-card-btn conn-card-btn--primary";
-    saveBtn.textContent = "Save & Test";
-    saveBtn.addEventListener("click", () => _saveAndTest(card, provider.id, keyInput));
-    actions.appendChild(saveBtn);
-
-    const disconnectBtn = document.createElement("button");
-    disconnectBtn.type = "button";
-    disconnectBtn.className = "conn-card-btn conn-card-btn--danger";
-    disconnectBtn.textContent = "Disconnect";
-    disconnectBtn.addEventListener("click", () => _disconnectProvider(provider.id));
-    actions.appendChild(disconnectBtn);
-  } else {
-    // Not set up — show Connect toggle
-    const connectBtn = document.createElement("button");
-    connectBtn.type = "button";
-    connectBtn.className = "conn-card-btn conn-card-btn--primary";
-    connectBtn.textContent = "Connect";
-    connectBtn.dataset.connectToggle = "1";
-    connectBtn.addEventListener("click", () => {
-      inputSection.hidden = false;
-      connectBtn.hidden = true;
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "conn-card-btn conn-card-btn--primary";
-      saveBtn.textContent = "Save & Test";
-      saveBtn.addEventListener("click", () => _saveAndTest(card, provider.id, keyInput));
-      actions.appendChild(saveBtn);
-
-      const cancelBtn = document.createElement("button");
-      cancelBtn.type = "button";
-      cancelBtn.className = "conn-card-btn";
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", () => {
-        inputSection.hidden = true;
-        connectBtn.hidden = false;
-        saveBtn.remove();
-        cancelBtn.remove();
-        keyInput.value = "";
-        _setCardHealth(card, "", "");
-      });
-      actions.appendChild(cancelBtn);
-
-      keyInput.focus();
-    });
-    actions.appendChild(connectBtn);
   }
 
   card.appendChild(actions);
@@ -3543,14 +3497,14 @@ function _setCardHealth(card, msg, type) {
   el.textContent = msg;
 }
 
-async function _saveAndTest(card, providerId, keyInput) {
+async function _saveConnection(card, providerId, keyInput) {
   const key = keyInput.value.trim();
   if (!key) {
     _setCardHealth(card, "Please enter a key first.", "err");
     return;
   }
 
-  _setCardHealth(card, "Saving and testing…", "checking");
+  _setCardHealth(card, "Saving locally…", "checking");
 
   try {
     const res = await fetch(`/api/settings/connections/${providerId}/key`, {
@@ -3563,13 +3517,10 @@ async function _saveAndTest(card, providerId, keyInput) {
       _setCardHealth(card, data.detail || "Save failed", "err");
       return;
     }
-    if (data.ok) {
-      _setCardHealth(card, data.detail || "Connected.", "ok");
-      // Refresh all cards so state reflects the new connection
-      await loadConnectionsData();
-    } else {
-      _setCardHealth(card, data.detail || "Key saved but health check failed.", "err");
-    }
+    keyInput.value = "";
+    await loadConnectionsData();
+    const updated = document.querySelector(`[data-provider-id="${providerId}"]`);
+    if (updated) _setCardHealth(updated, data.detail || "Saved locally.", "");
   } catch (_) {
     _setCardHealth(card, "Network error — could not reach server.", "err");
   }
@@ -3586,7 +3537,11 @@ async function _testConnection(card, providerId) {
       _setCardHealth(card, data.detail || "Test failed", "err");
       return;
     }
-    _setCardHealth(card, data.detail || (data.ok ? "Connected." : "Check failed."), data.ok ? "ok" : "err");
+    await loadConnectionsData();
+    const updated = document.querySelector(`[data-provider-id="${providerId}"]`);
+    if (updated) {
+      _setCardHealth(updated, data.detail || "Verification finished.", data.ok === true ? "ok" : data.ok === false ? "err" : "");
+    }
   } catch (_) {
     _setCardHealth(card, "Network error.", "err");
   }

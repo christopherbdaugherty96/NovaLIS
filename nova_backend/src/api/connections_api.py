@@ -5,7 +5,7 @@ from __future__ import annotations
 Endpoints
 ---------
 GET  /api/settings/connections                     — all provider statuses (safe, no key values)
-POST /api/settings/connections/{provider}/key      — save key + run health check
+POST /api/settings/connections/{provider}/key      — save key locally
 POST /api/settings/connections/{provider}/test     — re-run health check on existing key
 DELETE /api/settings/connections/{provider}        — clear single provider key
 DELETE /api/settings/connections/all               — clear all provider keys (with confirmed=true guard)
@@ -101,8 +101,8 @@ def build_connections_router(
     # ------------------------------------------------------------------
 
     @router.post("/api/settings/connections/{provider}/key")
-    async def save_and_test_key(provider: str, payload: dict[str, Any]):
-        """Save a provider key and run a health check. Returns pass/fail."""
+    async def save_key(provider: str, payload: dict[str, Any]):
+        """Save provider settings locally without testing the connection."""
         _reject_trial_provider_operation()
         if provider not in PROVIDER_REGISTRY:
             raise HTTPException(status_code=404, detail=f"Unknown provider: {provider}")
@@ -111,22 +111,12 @@ def build_connections_router(
         if not key:
             raise HTTPException(status_code=400, detail="key must be a non-empty string")
 
-        # Persist key and update env var
-        _saved, generation = connections_store.save_key_with_generation(provider, key)
-
-        # Run health check
-        ok, detail = await asyncio.to_thread(_health_check, provider, key, mediator)
-        applied, snap = _record_health_outcome(
-            provider,
-            expected_generation=generation,
-            ok=ok,
-            detail=detail,
-        )
-        if not applied:
-            ok = None
-            detail = "Connection configuration changed before verification completed."
-
-        return {"ok": ok, "detail": detail, "provider": snap}
+        snapshot, _generation = connections_store.save_key_with_generation(provider, key)
+        return {
+            "ok": True,
+            "detail": "Saved locally. Run Test Connection to verify.",
+            "provider": snapshot,
+        }
 
     # ------------------------------------------------------------------
     # POST /api/settings/connections/{provider}/test

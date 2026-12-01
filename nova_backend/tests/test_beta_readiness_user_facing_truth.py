@@ -92,7 +92,7 @@ process.stdout.write(JSON.stringify({{
   badge: card.children[0].children[2].textContent,
 }}));
 """
-    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    result = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True)
     return json.loads(result.stdout)
 
 
@@ -382,7 +382,7 @@ def test_connection_cards_keep_configuration_distinct_from_verified_connection()
 
     assert 'const configured = providers.filter((provider) => provider && provider.configured === true);' in chat_news
     assert 'provider.health_ok === null' in chat_news
-    assert '"Needs verification"' in chat_news
+    assert '"Configured · unverified"' in chat_news
     assert '"Configured"' in chat_news
     assert 'provider.connected === true' in chat_news
 
@@ -396,19 +396,20 @@ def test_connection_cards_keep_configuration_distinct_from_verified_connection()
     stored_unverified = _evaluate_connection_card(
         {"id": "weather", "configured": True, "configuration_source": "stored", "has_key": True, "health_ok": None, "connected": False}
     )
-    assert stored_unverified["badge"] == "Needs verification"
+    assert stored_unverified["badge"] == "Configured · unverified"
+    assert stored_unverified["className"] == "conn-card conn-card--needed"
     assert "configured but not verified" in stored_unverified["summary"]
 
     stored_healthy = _evaluate_connection_card(
         {"id": "weather", "configured": True, "configuration_source": "stored", "has_key": True, "health_ok": True, "connected": True}
     )
-    assert stored_healthy["badge"] == "Connected"
+    assert stored_healthy["badge"] == "Verified"
     assert stored_healthy["className"] == "conn-card conn-card--connected"
 
     stored_failed = _evaluate_connection_card(
         {"id": "weather", "configured": True, "configuration_source": "stored", "has_key": True, "health_ok": False, "connected": False}
     )
-    assert stored_failed["badge"] == "Needs attention"
+    assert stored_failed["badge"] == "Unavailable"
     assert "need attention" in stored_failed["summary"]
 
 

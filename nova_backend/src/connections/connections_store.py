@@ -27,8 +27,8 @@ from src.utils.persistent_state import runtime_path, shared_path_lock, write_jso
 
 PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
     "openai": {
-        "label": "OpenAI / GPT-4o",
-        "description": "Cloud reasoning, OpenClaw agent tasks, and second opinions.",
+        "label": "OpenAI",
+        "description": "Credential for governed OpenAI features.",
         "env_var": "OPENAI_API_KEY",
         "kind": "api_key",          # "api_key" | "file_path" | "token"
         "placeholder": "sk-...",
