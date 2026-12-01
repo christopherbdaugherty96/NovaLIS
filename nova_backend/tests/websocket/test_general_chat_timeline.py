@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 import src.skills.general_chat as general_chat_module
 from src.skills.general_chat import GeneralChatSkill
 
@@ -90,7 +92,8 @@ def _messages_sent_to_model(monkeypatch, query, context):
     return captured["messages"]
 
 
-def test_model_failure_does_not_publish_replacement_conversation_context(monkeypatch):
+@pytest.mark.parametrize("raises", [False, True])
+def test_model_failure_does_not_publish_replacement_conversation_context(monkeypatch, raises):
     skill = GeneralChatSkill()
     prior = {
         "current_topic": "rent increase",
@@ -99,7 +102,9 @@ def test_model_failure_does_not_publish_replacement_conversation_context(monkeyp
     session_state = {"conversation_context": dict(prior)}
 
     def unavailable(*args, **kwargs):
-        raise RuntimeError("model offline")
+        if raises:
+            raise RuntimeError("model offline")
+        return None
 
     monkeypatch.setattr(general_chat_module, "generate_chat", unavailable)
     monkeypatch.setattr(skill, "_local_conceptual_fallback", lambda *_: None)
