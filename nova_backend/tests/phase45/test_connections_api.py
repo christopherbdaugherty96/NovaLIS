@@ -123,56 +123,34 @@ class TestSaveKey:
         res = client.post("/api/settings/connections/openai/key", json={})
         assert res.status_code == 400
 
-    def test_valid_key_persisted(self, client, store, monkeypatch):
-        # Stub health check so we don't hit the real API
-        monkeypatch.setattr("src.api.connections_api._health_check", lambda p, k, m: (True, "OK"))
-        res = client.post("/api/settings/connections/brave/key", json={"key": "BSA-key12345678"})
-        assert res.status_code == 200
-        assert store.get_key("brave") == "BSA-key12345678"
+    def test_save_is_local_and_resets_previous_verification(self, client, store, monkeypatch):
+        store.save_key("openai", "synthetic-old-key")
+        attempts = []
 
-    def test_returns_ok_and_detail_on_success(self, client, monkeypatch):
-        monkeypatch.setattr("src.api.connections_api._health_check", lambda p, k, m: (True, "Connected."))
-        res = client.post("/api/settings/connections/news/key", json={"key": "newskey123456789"})
-        assert res.status_code == 200
-        data = res.json()
+        def mock_check(provider, key, mediator):
+            attempts.append((provider, key))
+            return True, "Verified."
+
+        monkeypatch.setattr("src.api.connections_api._health_check", mock_check)
+        assert client.post("/api/settings/connections/openai/test").json()["ok"] is True
+        assert attempts == [("openai", "synthetic-old-key")]
+
+        response = client.post(
+            "/api/settings/connections/openai/key", json={"key": "synthetic-new-key"}
+        )
+        assert response.status_code == 200
+        data = response.json()
         assert data["ok"] is True
-        assert "detail" in data
-        assert "provider" in data
+        assert data["provider"]["health_ok"] is None
+        assert data["provider"]["connected"] is False
+        assert store.get_key("openai") == "synthetic-new-key"
+        assert "synthetic-new-key" not in response.text
+        assert attempts == [("openai", "synthetic-old-key")]
 
-    def test_returns_ok_false_on_failed_health(self, client, monkeypatch):
-        monkeypatch.setattr("src.api.connections_api._health_check", lambda p, k, m: (False, "401 invalid"))
-        res = client.post("/api/settings/connections/openai/key", json={"key": "sk-badkey1234567"})
-        assert res.status_code == 200
-        data = res.json()
-        assert data["ok"] is False
-        assert "401" in data["detail"]
-
-    def test_stale_offloaded_result_cannot_mark_replaced_configuration_healthy(
-        self, client, store, monkeypatch, tmp_path
-    ):
-        original = tmp_path / "original.ics"
-        original.write_text("BEGIN:VCALENDAR\nEND:VCALENDAR", encoding="utf-8")
-        replacement = tmp_path / "missing.ics"
-
-        def replace_before_result(provider, key, mediator):
-            assert key == str(original)
-            store.save_key("calendar", str(replacement))
-            return True, "File found."
-
-        monkeypatch.setattr(
-            "src.api.connections_api._health_check", replace_before_result
-        )
-
-        res = client.post(
-            "/api/settings/connections/calendar/key", json={"key": str(original)}
-        )
-
-        assert res.status_code == 200
-        assert res.json()["ok"] is None
-        assert store.get_key("calendar") == str(replacement)
-        provider = res.json()["provider"]
-        assert provider["health_ok"] is None
-        assert provider["connected"] is False
+        result = client.post("/api/settings/connections/openai/test").json()
+        assert result["ok"] is True
+        assert result["provider"]["connected"] is True
+        assert attempts[-1] == ("openai", "synthetic-new-key")
 
 
 # ---------------------------------------------------------------------------
