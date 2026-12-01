@@ -259,6 +259,8 @@ class CalendarSnapshotExecutor:
     def execute(self, request) -> ActionResult:
         requested_scope = str((request.params or {}).get("scope") or "today").strip().lower()
         query = self._SCOPE_QUERIES.get(requested_scope, self._SCOPE_QUERIES["today"])
+        if requested_scope == "date":
+            query = "calendar on " + str((request.params or {}).get("date") or "")
         result = _run_skill(self._skill, query)
         if result is None:
             return ActionResult.failure(

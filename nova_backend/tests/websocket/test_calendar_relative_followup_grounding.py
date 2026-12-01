@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -157,3 +158,30 @@ def test_calendar_followup_binding_does_not_capture_other_active_domains(active_
     }
 
     assert calendar_relative_followup_action("What about tomorrow?", state) == ""
+
+
+def test_next_day_uses_foreground_calendar_date_instead_of_today(monkeypatch, tmp_path):
+    from src.skills.calendar import CalendarSkill
+
+    _disable_unrelated_gate(monkeypatch)
+    calendar = tmp_path / "calendar.ics"
+    calendar.write_text("BEGIN:VCALENDAR\nEND:VCALENDAR\n", encoding="utf-8")
+    monkeypatch.setenv("NOVA_CALENDAR_ICS_PATH", str(calendar))
+    scope = CalendarSkill._scope_from_query
+    monkeypatch.setattr(
+        CalendarSkill, "_scope_from_query",
+        staticmethod(lambda query: scope(query, local_now=datetime(2026, 12, 30))),
+    )
+    ws = _ScriptedWebSocket([
+        "And the day after that?",
+        "What's on my calendar tomorrow?",
+        "Am I free after that?",
+        "And the day after that?",
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+
+    chat = _chat_messages(ws)[-4:]
+    assert "starting point" in chat[0]
+    assert "tomorrow" in chat[1].lower()
+    assert "what date and time range" in chat[2].lower()
+    assert "2027-01-01" in chat[3]
