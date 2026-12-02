@@ -1005,6 +1005,56 @@ def test_natural_reminder_list_phrases_route_to_authoritative_store(monkeypatch,
 
     assert any("Scheduled Updates" in message for message in _chat_messages(ws))
     assert any(message.get("type") == "notification_schedule" for message in ws.sent_messages)
+
+
+@pytest.mark.parametrize("has_due_reminder", [False, True])
+def test_overdue_followup_requires_current_reminder_context(monkeypatch, tmp_path, has_due_reminder):
+    path = tmp_path / "schedules.json"
+    store = NotificationScheduleStore(path)
+    now = datetime.now(timezone.utc)
+    for index in range(5):
+        store.create_schedule(
+            kind="daily_brief",
+            title=f"Other scheduled update {index}",
+            body=f"Other scheduled update {index}",
+            recurrence="daily",
+            next_run_at=now - timedelta(hours=1),
+        )
+    store.create_schedule(
+        kind="reminder",
+        title="Upcoming reminder",
+        body="Upcoming reminder",
+        recurrence="once",
+        next_run_at=now + timedelta(days=1),
+    )
+    if has_due_reminder:
+        store.create_schedule(
+            kind="reminder",
+            title="Overdue library return",
+            body="Overdue library return",
+            recurrence="once",
+            next_run_at=now - timedelta(minutes=5),
+        )
+    before = path.read_bytes()
+    ws = _run_session(monkeypatch, [
+        "Do I have anything overdue?",
+        "Show my reminders",
+        "Do I have anything overdue?",
+    ], store)
+
+    replies = _chat_messages(ws)[-3:]
+    assert "Do you mean overdue reminders" in replies[0]
+    assert "Scheduled Updates" in replies[1]
+    if has_due_reminder:
+        assert "1 reminder due right now." in replies[2]
+        assert "Overdue library return" in replies[2]
+    else:
+        assert "No reminders are due right now." in replies[2]
+    assert "Other scheduled update" not in replies[2]
+    assert "Upcoming reminder" not in replies[2]
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("request_text", [
     "Actually, move it to Friday at 9 AM.",
     "Change that to Friday at 9.",

@@ -30,6 +30,7 @@ from src.conversation.news_evidence_integrity import (
     record_news_evidence_result,
     retire_news_evidence_for_unrelated_turn,
 )
+from src.durability.corruption import StateCorruptError
 from src.governor.approval_grants import ApprovalCapabilityDisabledError, ApprovalGrantError
 from src.llm.llm_gateway import model_status_snapshot
 from src.openclaw.run_state_machine import run_event_hub
@@ -4392,8 +4393,36 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 await send_chat_done(ws)
                 continue
 
-            if command_lowered in SHOW_SCHEDULES_COMMANDS:
-                snapshot = notification_schedules.summarize()
+            overdue_question = not silent_widget_refresh and bool(re.fullmatch(
+                r"(?:and )?(?:(?:do i have|are there|is there) )?(?:any |anything |any reminders? )?overdue[?!.]*",
+                raw_text.strip(),
+                re.IGNORECASE,
+            ))
+            if overdue_question and (
+                session_state.get("last_reminder_list_turn") != session_state["user_message_seq"] - 1
+            ):
+                await _complete_immediate_turn(
+                    "Do you mean overdue reminders or something else?",
+                    remember_response=False,
+                    tone_domain="system",
+                )
+                continue
+            if command_lowered in SHOW_SCHEDULES_COMMANDS or overdue_question:
+                try:
+                    snapshot = notification_schedules.summarize()
+                    if overdue_question:
+                        due_reminders = [
+                            item for item in notification_schedules.list_due_schedules()
+                            if item.get("kind") == "reminder"
+                        ]
+                except StateCorruptError:
+                    if not silent_widget_refresh:
+                        await _complete_immediate_turn(
+                            "I can't read your reminders right now.",
+                            remember_response=False,
+                            tone_domain="system",
+                        )
+                    continue
                 _log_ledger_event(
                     governor,
                     "NOTIFICATION_SCHEDULE_VIEWED",
@@ -4403,9 +4432,21 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     },
                 )
                 if not silent_widget_refresh:
+                    session_state["last_reminder_list_turn"] = session_state["user_message_seq"]
+                    due_count = len(due_reminders) if overdue_question else 0
+                    if overdue_question and due_count == 0:
+                        message = "No reminders are due right now."
+                    elif overdue_question:
+                        label = "reminder" if due_count == 1 else "reminders"
+                        message = _render_notification_schedule_message({
+                            "summary": f"{due_count} {label} due right now.",
+                            "due_items": due_reminders,
+                        })
+                    else:
+                        message = _render_notification_schedule_message(snapshot)
                     await send_chat_message(
                         ws,
-                        _render_notification_schedule_message(snapshot),
+                        message,
                         tone_domain="system",
                     )
                 await send_notification_schedule_widget(ws, session_state, snapshot=snapshot)
