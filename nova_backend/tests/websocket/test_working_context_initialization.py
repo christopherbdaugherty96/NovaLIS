@@ -1,0 +1,143 @@
+import asyncio
+import json
+import socket
+import threading
+import time
+
+import pytest
+import uvicorn
+from fastapi import WebSocket
+from src import brain_server
+from src.ledger import writer
+from src.websocket.session_handler import _ACTIVE_WS_SESSIONS
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedError
+
+
+@pytest.fixture
+def session_ledger(monkeypatch, tmp_path):
+    ledger = writer.LedgerWriter(tmp_path / "ledger.jsonl")
+    ledger.path.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(brain_server.RUNTIME_GOVERNOR, "_ledger", ledger)
+    return ledger
+
+
+def _initialization_events(ledger):
+    return [
+        row for line in ledger.path.read_text(encoding="utf-8").splitlines()
+        if (row := json.loads(line)).get("event_type") == "WORKING_CONTEXT_CREATED"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_handshake_completes_while_cold_initialization_waits(monkeypatch, session_ledger):
+    release = threading.Event()
+    cold_entered = threading.Event()
+    cache_hits = []
+    original = writer._validate_existing_ledger
+
+    def validate(path):
+        hit = writer._VALIDATED_FILE_SIGNATURES.get(writer._path_key(path)) == writer._file_signature(path)
+        cache_hits.append(hit)
+        if not hit:
+            cold_entered.set()
+            assert release.wait(5)
+        original(path)
+
+    monkeypatch.setattr(writer, "_validate_existing_ledger", validate)
+    monkeypatch.setenv("NOVA_MAX_DASHBOARD_WS_SESSIONS", "2")
+
+    async def app(scope, receive, send):
+        await brain_server.websocket_endpoint(WebSocket(scope, receive, send))
+
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error"))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        running = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async def wait_started():
+                while not server.started:
+                    await asyncio.sleep(0.01)
+
+            await asyncio.wait_for(wait_started(), 3)
+            uri = f"ws://127.0.0.1:{port}/ws"
+            start = time.monotonic()
+            async with connect(uri, origin=f"http://127.0.0.1:{port}", open_timeout=2, proxy=None) as client:
+                handshake = time.monotonic() - start
+                assert await asyncio.to_thread(cold_entered.wait, 2)
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(client.recv(), 0.1)
+                assert not _initialization_events(session_ledger)
+                await client.send("{")
+                release.set()
+                assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "chat"
+                assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "chat_done"
+                print(f"loopback handshake={handshake:.6f}s, application ready={time.monotonic() - start:.3f}s")
+                error = json.loads(await asyncio.wait_for(client.recv(), 2))
+                assert error["code"] == "invalid_json"
+            async with connect(uri, origin=f"http://127.0.0.1:{port}", proxy=None) as client:
+                assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "chat"
+            assert cache_hits == [False, True]
+            events = _initialization_events(session_ledger)
+            assert len(events) == len({row["session_id"] for row in events}) == 2
+            session_ledger.path.write_text("malformed\n", encoding="utf-8")
+            async with connect(uri, origin=f"http://127.0.0.1:{port}", proxy=None) as client:
+                with pytest.raises(ConnectionClosedError) as closed:
+                    await asyncio.wait_for(client.recv(), 2)
+                assert closed.value.rcvd.code == 1011
+            assert session_ledger.path.read_text(encoding="utf-8") == "malformed\n"
+        finally:
+            release.set()
+            server.should_exit = True
+            await running
+    assert not _ACTIVE_WS_SESSIONS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_abandoned_initialization_never_registers_or_appends_twice(monkeypatch, session_ledger, cancel):
+    incoming = asyncio.Queue()
+    await incoming.put({"type": "websocket.connect"})
+    outgoing = []
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    append = session_ledger.log_event
+    start_records = list(_ACTIVE_WS_SESSIONS)
+
+    async def send(frame):
+        outgoing.append(frame)
+
+    def slow_append(event, metadata):
+        entered.set()
+        try:
+            assert release.wait(5)
+            append(event, metadata)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(session_ledger, "log_event", slow_append)
+    ws = WebSocket(
+        {"type": "websocket", "client": ("127.0.0.1", 50000), "headers": [(b"host", b"localhost"), (b"origin", b"http://localhost")]},
+        incoming.get,
+        send,
+    )
+    task = asyncio.create_task(brain_server.websocket_endpoint(ws))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        if cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        else:
+            await incoming.put({"type": "websocket.receive", "text": '{"type":"chat","text":"calendar"}'})
+            await incoming.put({"type": "websocket.disconnect", "code": 1001})
+            await asyncio.wait_for(task, 2)
+        assert _ACTIVE_WS_SESSIONS == start_records
+        assert [frame["type"] for frame in outgoing] == ["websocket.accept"]
+    finally:
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+    assert _ACTIVE_WS_SESSIONS == start_records
+    assert len(_initialization_events(session_ledger)) == 1

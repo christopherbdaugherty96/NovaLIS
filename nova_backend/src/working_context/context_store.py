@@ -16,13 +16,18 @@ class WorkingContextStore:
         *,
         session_id: str,
         ledger: LedgerWriter | None = None,
+        require_initial_audit: bool = False,
     ) -> None:
         self.session_id = str(session_id or "")
         self._builder = WorkingContextBuilder()
         self._router = WorkingContextRouter()
         self._ledger = ledger
         self._state = WorkingContextState().to_dict()
-        self._safe_log("WORKING_CONTEXT_CREATED", {"session_id": self.session_id})
+        metadata = {"session_id": self.session_id}
+        if require_initial_audit and ledger is not None:
+            ledger.log_event("WORKING_CONTEXT_CREATED", metadata)
+        else:
+            self._safe_log("WORKING_CONTEXT_CREATED", metadata)
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self._state)
