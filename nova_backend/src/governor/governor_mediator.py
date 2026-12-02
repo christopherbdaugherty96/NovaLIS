@@ -1182,6 +1182,9 @@ class GovernorMediator:
                 weather_params["location"] = location
             return _invocation_if_enabled(55, weather_params)
 
+        calendar_date = re.fullmatch(r"calendar on (\d{4}-\d{2}-\d{2})", t, re.IGNORECASE)
+        if calendar_date:
+            return _invocation_if_enabled(57, {"scope": "date", "date": calendar_date.group(1)})
         if CALENDAR_RE.match(t):
             return _invocation_if_enabled(57, {"scope": _calendar_scope_from_text(t)})
 
