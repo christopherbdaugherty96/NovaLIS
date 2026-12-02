@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from src.durability.corruption import StateCorruptError
 from src.governor.network_mediator import NetworkMediator, NetworkMediatorError
 from src.settings.runtime_settings_store import runtime_settings_store
-from src.usage.provider_usage_store import provider_usage_store
+from src.usage.provider_usage_store import PilotBudgetError, provider_usage_store
 
 
 class OpenAIResponsesLaneError(RuntimeError):
@@ -18,12 +19,6 @@ class OpenAIResponsesLane:
     API_URL = "https://api.openai.com/v1/responses"
     CAPABILITY_ID = 62
     ROUTE_LABEL = "OpenAI Responses API via NetworkMediator"
-    MODEL_PRICING_PER_MILLION = {
-        "gpt-5.4": {"input": 2.50, "output": 15.00},
-        "gpt-5.4-mini": {"input": 0.750, "output": 4.500},
-        "gpt-5.4-nano": {"input": 0.20, "output": 1.25},
-    }
-
     def __init__(self, *, network: NetworkMediator | None = None) -> None:
         self._network = network or NetworkMediator()
 
@@ -103,7 +98,10 @@ class OpenAIResponsesLane:
     ) -> dict[str, Any]:
         if str(os.getenv("NOVA_RUNTIME_PROFILE") or "").strip().lower() == "trial":
             raise OpenAIResponsesLaneError("OpenAI isn't available in this trial version.")
-        plan = self.plan_for_openclaw_fallback()
+        try:
+            plan = self.plan_for_openclaw_fallback()
+        except (PilotBudgetError, StateCorruptError, OSError):
+            raise OpenAIResponsesLaneError("Provider usage accounting is unavailable.") from None
         if not bool(plan.get("allowed")):
             raise OpenAIResponsesLaneError(
                 str(plan.get("reason") or "OpenAI disclosure is unavailable.")
@@ -117,6 +115,13 @@ class OpenAIResponsesLane:
         api_key = str(os.getenv("OPENAI_API_KEY") or "").strip()
         if not api_key:
             raise OpenAIResponsesLaneError("OPENAI_API_KEY is not configured.")
+
+        try:
+            provider_usage_store.reserve_pilot_attempt(
+                request_id, model=model, max_output_tokens=max_output_tokens,
+            )
+        except PilotBudgetError as exc:
+            raise OpenAIResponsesLaneError(str(exc)) from exc
 
         payload = {
             "model": model,
@@ -146,22 +151,30 @@ class OpenAIResponsesLane:
                 headers=headers,
                 as_json=True,
                 timeout=45.0,
+                follow_redirects=False,
                 request_id=request_id,
             )
         except NetworkMediatorError as exc:
             raise OpenAIResponsesLaneError(str(exc)) from exc
 
-        data = dict(response.get("data") or {})
+        data = response.get("data")
+        if not isinstance(data, dict):
+            raise OpenAIResponsesLaneError("Provider response is invalid. Reservation remains held.")
+        try:
+            reported = data.get("usage")
+            if not isinstance(reported, dict):
+                raise PilotBudgetError("Provider usage missing. Reservation remains held.")
+            actual_nanos = provider_usage_store.settle_pilot_attempt(
+                request_id,
+                input_tokens=reported.get("input_tokens"),
+                output_tokens=reported.get("output_tokens"),
+            )
+        except PilotBudgetError as exc:
+            raise OpenAIResponsesLaneError(str(exc)) from exc
         text = self._extract_text(data)
-        if not text:
-            raise OpenAIResponsesLaneError("OpenAI returned an empty response.")
-
         usage = self._extract_usage(data)
-        estimated_cost_usd = self._estimate_cost_usd(
-            model=model,
-            input_tokens=usage["input_tokens"],
-            output_tokens=usage["output_tokens"],
-        )
+        usage["exact_usage_available"] = True
+        estimated_cost_usd = actual_nanos / 1_000_000_000
         usage_snapshot = provider_usage_store.record_reasoning_event(
             provider="OpenAI metered lane",
             route=self.ROUTE_LABEL,
@@ -176,6 +189,8 @@ class OpenAIResponsesLane:
             exact_total_tokens=usage["total_tokens"],
             estimated_cost_usd=estimated_cost_usd,
         )
+        if not text:
+            raise OpenAIResponsesLaneError("OpenAI returned an empty response.")
         return {
             "text": text,
             "request_id": str(request_id or "").strip(),
@@ -238,15 +253,6 @@ class OpenAIResponsesLane:
             "total_tokens": max(0, total_tokens),
             "exact_usage_available": bool(total_tokens > 0 or input_tokens > 0 or output_tokens > 0),
         }
-
-    @classmethod
-    def _estimate_cost_usd(cls, *, model: str, input_tokens: int, output_tokens: int) -> float:
-        pricing = cls.MODEL_PRICING_PER_MILLION.get(str(model or "").strip())
-        if not pricing:
-            return 0.0
-        input_cost = (max(0, int(input_tokens)) / 1_000_000.0) * float(pricing["input"])
-        output_cost = (max(0, int(output_tokens)) / 1_000_000.0) * float(pricing["output"])
-        return round(input_cost + output_cost, 6)
 
     @staticmethod
     def _usage_meta(

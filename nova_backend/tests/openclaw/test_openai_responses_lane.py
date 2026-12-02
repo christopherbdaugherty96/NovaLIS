@@ -22,6 +22,14 @@ def _install_stores(monkeypatch, tmp_path):
     return settings_store, usage_store
 
 
+def _authorize_synthetic_pilot(store, ceiling=1_000_000):
+    store.initialize_pilot(
+        ceiling_nanos=ceiling, model="gpt-5.4-mini",
+        context_token_bound=2000, output_token_bound=220,
+        input_nanos_per_token=100, output_nanos_per_token=200,
+    )
+
+
 def test_openai_lane_blocks_without_key(monkeypatch, tmp_path):
     settings_store, _usage_store = _install_stores(monkeypatch, tmp_path)
     settings_store.set_permission("metered_openai_enabled", True, source="test")
@@ -54,6 +62,7 @@ def test_openai_lane_allows_budgeted_fallback_when_ready(monkeypatch, tmp_path):
 
 def test_openai_lane_records_usage_from_response_payload(monkeypatch, tmp_path):
     settings_store, usage_store = _install_stores(monkeypatch, tmp_path)
+    _authorize_synthetic_pilot(usage_store)
     settings_store.set_permission("metered_openai_enabled", True, source="test")
     settings_store.set_provider_policy(
         routing_mode="budgeted_fallback",
@@ -165,3 +174,49 @@ def test_openai_lane_rejects_model_changed_after_plan(monkeypatch, tmp_path):
         )
 
     assert network_calls == []
+
+@pytest.mark.parametrize("outcome", ["empty_response", "missing_usage", "uncertain_send"])
+def test_pilot_accounts_for_mocked_response_outcomes(monkeypatch, tmp_path, outcome):
+    from src.governor.network_mediator import NetworkMediatorError
+
+    settings, usage = _install_stores(monkeypatch, tmp_path)
+    settings.set_permission("metered_openai_enabled", True, source="test")
+    settings.set_provider_policy(routing_mode="budgeted_fallback", source="test")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-key")
+    _authorize_synthetic_pilot(usage, ceiling=244000)
+    calls = []
+
+    class Network:
+        def request(self, *args, **kwargs):
+            calls.append(kwargs)
+            if outcome == "uncertain_send":
+                raise NetworkMediatorError("Synthetic timeout after possible send.")
+            if outcome == "missing_usage":
+                return {"data": {"output_text": "synthetic"}}
+            return {"data": {"usage": {"input_tokens": 2, "output_tokens": 1}}}
+
+    lane = OpenAIResponsesLane(network=Network())
+    params = dict(prompt="Synthetic prompt", system_prompt="", model="gpt-5.4-mini")
+    with pytest.raises(OpenAIResponsesLaneError):
+        lane.summarize_task_report(**params, request_id="first")
+    assert len(calls) == 1
+    if outcome == "empty_response":
+        assert usage.snapshot()["event_count"] == 1
+    # The first attempt ID cannot transmit again, even if its usage settled.
+    with pytest.raises(OpenAIResponsesLaneError, match="already been used"):
+        lane.summarize_task_report(**params, request_id="first")
+    with pytest.raises(OpenAIResponsesLaneError, match="ceiling"):
+        lane.summarize_task_report(**params, request_id="retry")
+    assert len(calls) == 1
+
+
+def test_reservation_is_required_before_transport(monkeypatch, tmp_path):
+    settings, _usage = _install_stores(monkeypatch, tmp_path)
+    settings.set_permission("metered_openai_enabled", True, source="test")
+    settings.set_provider_policy(routing_mode="budgeted_fallback", source="test")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-key")
+    lane = OpenAIResponsesLane(network=object())
+    with pytest.raises(OpenAIResponsesLaneError, match="accounting is unavailable"):
+        lane.summarize_task_report(
+            prompt="Synthetic", system_prompt="", model="gpt-5.4-mini", request_id="unfunded"
+        )
