@@ -4161,13 +4161,15 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     session_id,
                 )
                 if calendar_result is None:
+                    unavailable_widget = {"type": "calendar", "summary": "Unavailable.", "events": []}
                     if not silent_widget_refresh:
+                        store_brief_widget(session_state, "calendar", unavailable_widget, set_focus=True)
                         await send_chat_message(ws, _personality_failure_message("Calendar capability is temporarily unavailable"), tone_domain="daily")
                     await send_widget_message(
                         ws,
                         "calendar",
                         "Calendar is currently unavailable.",
-                        {"type": "calendar", "summary": "Unavailable.", "events": []},
+                        unavailable_widget,
                     )
                     await send_chat_done(ws)
                     continue
