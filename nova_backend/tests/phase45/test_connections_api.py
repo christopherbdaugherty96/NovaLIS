@@ -2,6 +2,8 @@ from __future__ import annotations
 
 """Tests for /api/settings/connections endpoints."""
 
+import os
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,13 +15,18 @@ from src.connections.connections_store import ConnectionsStore
 from src.governor.exceptions import DisclosureDeniedError, NetworkMediatorError
 from src.governor.network_mediator import CONNECTION_OPERATION_ENDPOINTS, NetworkMediator
 
+from tests.phase45._synthetic_credential_protector import SyntheticCredentialProtector
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
 def store(tmp_path):
-    return ConnectionsStore(path=tmp_path / "provider_keys.json")
+    return ConnectionsStore(
+        path=tmp_path / "provider_keys.json",
+        protector=None if os.name == "nt" else SyntheticCredentialProtector(),
+    )
 
 
 @pytest.fixture()
@@ -426,3 +433,16 @@ class TestHealthCheckLocal:
         from src.api.connections_api import _check_token
         ok, _ = _check_token("longenoughtoken")
         assert ok is True
+
+def test_unreadable_credentials_return_503_without_health_check(store, tmp_path, monkeypatch):
+    mediator = _RecordingConnectionMediator()
+    client = _client_with_mediator(store, monkeypatch, mediator)
+    path = tmp_path / "provider_keys.json"
+    path.write_text('{"schema_version":"2.0","providers":{"openai":{"protected_key":"invalid!"}}}')
+    before = path.read_bytes()
+    get_status = client.get("/api/settings/connections")
+    test_connection = client.post("/api/settings/connections/openai/test")
+    save_key = client.post("/api/settings/connections/openai/key", json={"key": "synthetic-key"})
+    assert [response.status_code for response in (get_status, test_connection, save_key)] == [503] * 3
+    assert not mediator.calls
+    assert path.read_bytes() == before

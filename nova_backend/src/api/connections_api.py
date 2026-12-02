@@ -18,8 +18,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException
+from fastapi.routing import APIRoute
 
-from src.connections.connections_store import PROVIDER_REGISTRY, connections_store
+from src.connections.connections_store import (
+    PROVIDER_REGISTRY,
+    CredentialStorageUnavailable,
+    connections_store,
+)
 from src.governor.exceptions import (
     DisclosureDeniedError,
     NetworkMediatorError,
@@ -81,10 +86,25 @@ def _reject_trial_provider_operation() -> None:
         )
 
 
+class _CredentialStorageRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def with_storage_status(request):
+            try:
+                return await handle(request)
+            except CredentialStorageUnavailable:
+                raise HTTPException(
+                    status_code=503, detail="Secure provider credential storage is unavailable."
+                ) from None
+
+        return with_storage_status
+
+
 def build_connections_router(
     *, network_mediator: NetworkMediator | None = None
 ) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=_CredentialStorageRoute)
     mediator = network_mediator or NetworkMediator()
 
     # ------------------------------------------------------------------
