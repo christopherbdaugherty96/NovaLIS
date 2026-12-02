@@ -7,14 +7,24 @@ import os
 from pathlib import Path
 
 import pytest
-from src.connections.connections_store import PROVIDER_REGISTRY, ConnectionsStore, _mask_key
+from src.connections.connections_store import (
+    PROVIDER_REGISTRY,
+    ConnectionsStore,
+    CredentialStorageUnavailable,
+    _mask_key,
+)
+
+from tests.phase45._synthetic_credential_protector import SyntheticCredentialProtector
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 def _make_store(tmp_path: Path) -> ConnectionsStore:
-    return ConnectionsStore(path=tmp_path / "provider_keys.json")
+    return ConnectionsStore(
+        path=tmp_path / "provider_keys.json",
+        protector=None if os.name == "nt" else SyntheticCredentialProtector(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -139,7 +149,10 @@ class TestSaveKey:
         store = _make_store(tmp_path)
         store.save_key("brave", "BSA-testkey999")
         raw = json.loads((tmp_path / "provider_keys.json").read_text())
-        assert raw["providers"]["brave"]["key"] == "BSA-testkey999"
+        assert "key" not in raw["providers"]["brave"]
+        assert raw["providers"]["brave"]["protected_key"]
+        assert "BSA-testkey999" not in json.dumps(raw)
+        assert store.get_key("brave") == "BSA-testkey999"
 
 
 # ---------------------------------------------------------------------------
@@ -317,8 +330,131 @@ class TestGetKey:
 
 class TestPersistence:
     def test_second_instance_reads_stored_keys(self, tmp_path):
-        path = tmp_path / "provider_keys.json"
-        s1 = ConnectionsStore(path=path)
+        s1 = _make_store(tmp_path)
         s1.save_key("news", "newskey123456789")
-        s2 = ConnectionsStore(path=path)
+        s2 = _make_store(tmp_path)
         assert s2.get_key("news") == "newskey123456789"
+
+def test_migration_is_atomic_and_retry_preserves_calendar_and_environment(tmp_path, monkeypatch):
+    path = tmp_path / "provider_keys.json"
+    path.write_text(json.dumps({
+        "schema_version": "1.0",
+        "providers": {
+            "openai": {"key": "synthetic-legacy-secret", "configuration_generation": 7},
+            "bridge": {"key": "synthetic-bridge-secret"},
+            "calendar": {"key": "synthetic.ics"},
+        },
+    }), encoding="utf-8")
+    legacy = path.read_bytes()
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-environment-secret")
+    monkeypatch.delenv("NOVA_OPENCLAW_BRIDGE_TOKEN", raising=False)
+    monkeypatch.delenv("NOVA_CALENDAR_ICS_PATH", raising=False)
+
+    def interrupted(target, document):
+        assert target == path
+        staged = json.dumps(document)
+        assert "synthetic-legacy-secret" not in staged
+        assert "synthetic-bridge-secret" not in staged
+        raise OSError("synthetic interrupted replacement")
+
+    with monkeypatch.context() as attempt:
+        attempt.setattr("src.connections.connections_store.write_json_atomic", interrupted)
+        store = _make_store(tmp_path)
+        with pytest.raises(CredentialStorageUnavailable):
+            store.get_key("openai")
+    assert path.read_bytes() == legacy
+    assert "NOVA_OPENCLAW_BRIDGE_TOKEN" not in os.environ
+
+    store = _make_store(tmp_path)
+    assert store.get_key_with_generation("openai") == ("synthetic-legacy-secret", 7)
+    assert os.environ["OPENAI_API_KEY"] == "synthetic-environment-secret"
+    assert store.get_key("bridge") == "synthetic-bridge-secret"
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    assert persisted["providers"]["calendar"]["key"] == "synthetic.ics"
+    assert all("key" not in persisted["providers"][pid] for pid in ("openai", "bridge"))
+
+
+@pytest.mark.parametrize("corruption", ["wrong_identity", "invalid_ciphertext", "mixed_plaintext"])
+def test_unreadable_protected_state_never_falls_back(tmp_path, monkeypatch, corruption):
+    path = tmp_path / "provider_keys.json"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    store = ConnectionsStore(path, protector=SyntheticCredentialProtector())
+    store.save_key("openai", "synthetic-current-secret")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if corruption == "invalid_ciphertext":
+        raw["providers"]["openai"]["protected_key"] = "invalid!"
+    if corruption == "mixed_plaintext":
+        raw["providers"]["openai"]["key"] = "synthetic-stale-secret"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    before = path.read_bytes()
+    monkeypatch.delenv("OPENAI_API_KEY")
+    protector = SyntheticCredentialProtector(b"wrong-user" if corruption == "wrong_identity" else b"synthetic-owner")
+    restarted = ConnectionsStore(path, protector=protector)
+    with pytest.raises(CredentialStorageUnavailable):
+        restarted.get_key("openai")
+    with pytest.raises(CredentialStorageUnavailable):
+        restarted.save_key("openai", "synthetic-replacement")
+    assert path.read_bytes() == before
+    assert "OPENAI_API_KEY" not in os.environ
+
+
+def test_old_plaintext_reader_cannot_resurrect_saved_credentials(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    store = _make_store(tmp_path)
+    store.save_key("openai", "synthetic-old-secret")
+    store.save_key("openai", "synthetic-new-secret")
+    path = tmp_path / "provider_keys.json"
+
+    def legacy_reader():
+        return json.loads(path.read_text(encoding="utf-8"))["providers"]["openai"].get("key", "")
+
+    assert legacy_reader() == ""
+    assert _make_store(tmp_path).get_key("openai") == "synthetic-new-secret"
+    store.clear_key("openai")
+    assert legacy_reader() == ""
+    assert _make_store(tmp_path).get_key("openai") == ""
+    assert "protected_key" not in json.loads(path.read_text(encoding="utf-8"))["providers"]["openai"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Requires Windows current-user DPAPI")
+def test_windows_fresh_process_reads_native_protected_secret(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    store = _make_store(tmp_path)
+    store.save_key("openai", "synthetic-windows-restart")
+    path = tmp_path / "provider_keys.json"
+    assert b"synthetic-windows-restart" not in path.read_bytes()
+    runtime = tmp_path / "child-runtime"
+    child_env = dict(os.environ, NOVA_RUNTIME_DIR=str(runtime))
+    child_env.pop("OPENAI_API_KEY")
+    child_env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+    code = (
+        "import os,sys; from src.connections.connections_store import ConnectionsStore; "
+        "s=ConnectionsStore(sys.argv[1]); "
+        "assert s.get_key('openai') == os.environ['OPENAI_API_KEY'] == 'synthetic-windows-restart'"
+    )
+    subprocess.run([sys.executable, "-c", code, str(path)], env=child_env, check=True, timeout=30)
+
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["providers"]["openai"]["protected_key"] = "aW52YWxpZC1kcGFwaS1jaXBoZXJ0ZXh0"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    restarted = _make_store(tmp_path)
+    with pytest.raises(CredentialStorageUnavailable):
+        restarted.get_key("openai")
+    assert "OPENAI_API_KEY" not in os.environ
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Requires platform without native DPAPI")
+def test_unsupported_platform_rejects_secret_save_but_preserves_calendar(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("NOVA_CALENDAR_ICS_PATH", raising=False)
+    store = ConnectionsStore(tmp_path / "provider_keys.json")
+    store.save_key("calendar", "synthetic.ics")
+    with pytest.raises(CredentialStorageUnavailable):
+        store.save_key("openai", "synthetic-unsupported-secret")
+    assert store.get_key("calendar") == "synthetic.ics"
+    assert store.get_key("openai") == ""
+    assert "OPENAI_API_KEY" not in os.environ

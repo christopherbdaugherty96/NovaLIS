@@ -3307,11 +3307,14 @@ function buildConnectionsSummaryCopy() {
   return `${stats.connectedCount} connection${stats.connectedCount === 1 ? "" : "s"} healthy. Review or remove saved settings in the cards below.`;
 }
 
+let connectionsStorageUnavailable = false;
+
 async function loadConnectionsData() {
   try {
     const res = await fetch("/api/settings/connections");
-    if (!res.ok) return;
-    _connectionsData = await res.json();
+    connectionsStorageUnavailable = res.status === 503;
+    if (!res.ok && !connectionsStorageUnavailable) return;
+    _connectionsData = connectionsStorageUnavailable ? [] : await res.json();
     renderConnectionCards();
     updateSecondOpinionVisibility();
     renderIntroPage();
@@ -3353,7 +3356,9 @@ function renderConnectionCards() {
   if (!Array.isArray(_connectionsData) || _connectionsData.length === 0) {
     const empty = document.createElement("p");
     empty.className = "workspace-board-section-copy";
-    empty.textContent = "Connection status unavailable — server not responding.";
+    empty.textContent = connectionsStorageUnavailable
+      ? "Secure provider credential storage is unavailable."
+      : "Connection status unavailable — server not responding.";
     grid.appendChild(empty);
     return;
   }

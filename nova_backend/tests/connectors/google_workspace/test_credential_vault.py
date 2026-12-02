@@ -119,7 +119,7 @@ def test_default_protector_is_windows_dpapi():
 
 
 def test_dpapi_fails_closed_when_unavailable(monkeypatch):
-    monkeypatch.setattr("src.connectors.google_workspace.credential_vault.os.name", "posix")
+    monkeypatch.setattr("src.utils.windows_dpapi.os.name", "posix")
 
     with pytest.raises(GoogleCredentialVaultError, match="Windows DPAPI"):
         WindowsDpapiProtector().protect(b"fake-test-secret")

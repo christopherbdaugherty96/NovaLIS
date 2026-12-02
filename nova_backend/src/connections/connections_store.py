@@ -2,10 +2,9 @@ from __future__ import annotations
 
 """ConnectionsStore — persists provider keys across restarts.
 
-Keys are stored in nova_state/connections/provider_keys.json, a local-only
-file equivalent in sensitivity to .env.  On every write the corresponding
-os.environ variable is updated immediately so the running process picks it
-up without a restart.
+Saved secrets use Windows current-user DPAPI. Calendar paths are ordinary
+configuration. Saved credentials enter the process environment only after a
+verified store read or successful atomic write.
 
 Design invariants:
 - Key values are NEVER returned to the frontend (only masked hints).
@@ -13,6 +12,8 @@ Design invariants:
 - All mutations go through the store so there is one authoritative write path.
 """
 
+import base64
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Any
 
 from src.durability.maintenance import authoritative_mutation, mutation_scope
 from src.utils.persistent_state import runtime_path, shared_path_lock, write_json_atomic
+from src.utils.windows_dpapi import SecretProtector, WindowsDpapiProtector
 
 # ---------------------------------------------------------------------------
 # Provider registry — canonical list of what Nova can connect to
@@ -94,6 +96,13 @@ def _mask_key(key: str) -> str:
     return key[:4] + "..." + key[-2:]
 
 
+class CredentialStorageUnavailable(RuntimeError):
+    """The existing store could not be safely read or protected."""
+
+    def __init__(self):
+        super().__init__("Secure provider credential storage is unavailable.")
+
+
 class ConnectionsStore:
     """Persists provider keys and health-check results."""
 
@@ -104,23 +113,41 @@ class ConnectionsStore:
 
             return CalendarSkill.source_is_readable(CalendarSkill._calendar_path())
         return bool(raw_key and entry.get("health_ok") is True)
-    SCHEMA_VERSION = "1.0"
+    SCHEMA_VERSION = "2.0"
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        default_path = (
-            runtime_path(__file__, "data", "nova_state", "connections", "provider_keys.json")
-        )
+    def __init__(
+        self, path: str | Path | None = None, *, protector: SecretProtector | None = None
+    ) -> None:
+        default_path = runtime_path(__file__, "data", "nova_state", "connections", "provider_keys.json")
         self._path = Path(path) if path else default_path
         self._lock = shared_path_lock(self._path)
-        if not self._path.exists():
+        self._protector = protector if protector is not None else WindowsDpapiProtector()
+        self._injected: dict[str, str] = {}
+        self._startup()
+
+    def _startup(self) -> None:
+        try:
             with mutation_scope(), self._lock:
-                if not self._path.exists():
-                    self._path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    raw = self._read_document()
+                except FileNotFoundError:
                     self._write_state(self._default_state())
-        else:
-            # On startup: re-inject all stored keys into os.environ
-            with self._lock:
-                self._sync_env_from_store()
+                    return
+                if raw.get("schema_version") == "1.0":
+                    state = self._decode(raw, legacy=True)
+                    self._write_state(state)
+                else:
+                    state = self._decode(raw)
+                for pid, entry in state["providers"].items():
+                    key = entry.get("key")
+                    if key:
+                        env_var = PROVIDER_REGISTRY[pid]["env_var"]
+                        if env_var not in os.environ:
+                            os.environ[env_var] = key
+                            self._injected[env_var] = key
+        except (OSError, CredentialStorageUnavailable):
+            # Leave unreadable legacy or protected bytes in place. Do not inject keys.
+            return
 
     # ------------------------------------------------------------------
     # Public reads
@@ -203,11 +230,13 @@ class ConnectionsStore:
             state["updated_at"] = _now()
             self._write_state(state)
 
-        # Propagate into the running process immediately
-        if key:
-            os.environ[meta["env_var"]] = key
-        else:
-            os.environ.pop(meta["env_var"], None)
+            env_var = meta["env_var"]
+            if key:
+                os.environ[env_var] = key
+                self._injected[env_var] = key
+            else:
+                os.environ.pop(env_var, None)
+                self._injected.pop(env_var, None)
 
         return self._provider_snapshot(provider_id, state), generation
 
@@ -297,7 +326,8 @@ class ConnectionsStore:
             state["updated_at"] = _now()
             self._write_state(state)
 
-        os.environ.pop(meta["env_var"], None)
+            os.environ.pop(meta["env_var"], None)
+            self._injected.pop(meta["env_var"], None)
         return self._provider_snapshot(provider_id, state)
 
     @authoritative_mutation
@@ -319,8 +349,9 @@ class ConnectionsStore:
             state["updated_at"] = _now()
             self._write_state(state)
 
-        for meta in PROVIDER_REGISTRY.values():
-            os.environ.pop(meta["env_var"], None)
+            for meta in PROVIDER_REGISTRY.values():
+                os.environ.pop(meta["env_var"], None)
+            self._injected.clear()
 
         return self.snapshot()
 
@@ -348,27 +379,84 @@ class ConnectionsStore:
             "updated_at": _now(),
         }
 
+    def _read_document(self) -> dict[str, Any]:
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not isinstance(raw.get("providers"), dict):
+                raise ValueError("invalid credential store")
+            return raw
+        except FileNotFoundError:
+            raise
+        except (OSError, ValueError) as exc:
+            raise CredentialStorageUnavailable() from exc
+
+    def _decode(self, raw: dict[str, Any], *, legacy: bool = False) -> dict[str, Any]:
+        if raw.get("schema_version") != ("1.0" if legacy else self.SCHEMA_VERSION):
+            raise CredentialStorageUnavailable()
+        entries = {}
+        try:
+            for pid, entry in raw["providers"].items():
+                if not isinstance(entry, dict):
+                    raise ValueError("invalid provider entry")
+                protected = dict(entry)
+                if PROVIDER_REGISTRY[pid]["kind"] == "file_path":
+                    if "protected_key" in protected:
+                        raise ValueError("encrypted calendar path")
+                elif legacy:
+                    if "protected_key" in protected:
+                        raise ValueError("mixed credential formats")
+                else:
+                    if "key" in protected:
+                        raise ValueError("plaintext secret in protected store")
+                    if "protected_key" in protected:
+                        protected["key"] = self._unprotect(pid, protected.pop("protected_key"))
+                if "key" in protected and not isinstance(protected["key"], str):
+                    raise ValueError("invalid credential value")
+                entries[pid] = protected
+        except Exception:
+            raise CredentialStorageUnavailable() from None
+        return {**raw, "providers": entries}
+
+    def _unprotect(self, pid: str, ciphertext: str) -> str:
+        plaintext = self._protector.unprotect(base64.b64decode(ciphertext, validate=True))
+        provider, key = json.loads(plaintext)
+        if provider != pid or not isinstance(key, str) or not key:
+            raise ValueError("protected credential identity mismatch")
+        return key
+
     def _read_state(self) -> dict[str, Any]:
         try:
-            import json
-            return json.loads(self._path.read_text(encoding="utf-8"))
-        except Exception:
-            return self._default_state()
+            return self._decode(self._read_document())
+        except (FileNotFoundError, CredentialStorageUnavailable):
+            for env_var, key in self._injected.items():
+                if os.environ.get(env_var) == key:
+                    os.environ.pop(env_var, None)
+            self._injected.clear()
+            raise CredentialStorageUnavailable() from None
 
     def _write_state(self, state: dict[str, Any]) -> None:
-        write_json_atomic(self._path, state)
-
-    def _sync_env_from_store(self) -> None:
-        """Inject all stored keys into os.environ (called at startup)."""
         try:
-            state = self._read_state()
-            providers = state.get("providers") or {}
-            for pid, meta in PROVIDER_REGISTRY.items():
-                key = (providers.get(pid) or {}).get("key") or ""
-                if key:
-                    os.environ.setdefault(meta["env_var"], key)
+            entries = {}
+            secrets = [
+                row["key"] for pid, row in state["providers"].items()
+                if PROVIDER_REGISTRY[pid]["kind"] != "file_path" and row.get("key")
+            ]
+            for pid, entry in state["providers"].items():
+                protected = dict(entry)
+                if any(secret in str(protected.get("health_detail", "")) for secret in secrets):
+                    entry["health_detail"] = protected["health_detail"] = ""
+                if PROVIDER_REGISTRY[pid]["kind"] != "file_path":
+                    key = protected.pop("key", "")
+                    if key:
+                        ciphertext = self._protector.protect(json.dumps([pid, key]).encode("utf-8"))
+                        encoded = base64.b64encode(ciphertext).decode("ascii")
+                        if self._unprotect(pid, encoded) != key:
+                            raise ValueError("credential protection round trip failed")
+                        protected["protected_key"] = encoded
+                entries[pid] = protected
+            write_json_atomic(self._path, {**state, "schema_version": self.SCHEMA_VERSION, "providers": entries})
         except Exception:
-            pass
+            raise CredentialStorageUnavailable() from None
 
     def _provider_snapshot(self, provider_id: str, state: dict[str, Any]) -> dict[str, Any]:
         """Build a single-provider status dict from already-read state."""
