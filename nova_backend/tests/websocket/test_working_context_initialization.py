@@ -141,3 +141,61 @@ async def test_abandoned_initialization_never_registers_or_appends_twice(monkeyp
         assert await asyncio.to_thread(finished.wait, 2)
     assert _ACTIVE_WS_SESSIONS == start_records
     assert len(_initialization_events(session_ledger)) == 1
+
+@pytest.mark.asyncio
+async def test_disconnect_during_startup_handoff_discards_buffered_input(monkeypatch, session_ledger):
+    incoming = asyncio.Queue()
+    await incoming.put({"type": "websocket.connect"})
+    await incoming.put({"type": "websocket.receive", "text": "{"})
+    waiting_for_disconnect = asyncio.Event()
+    disconnect_received = asyncio.Event()
+    release = threading.Event()
+    outgoing = []
+    append = session_ledger.log_event
+    send_chat_done = brain_server.send_chat_done
+
+    async def receive():
+        if incoming.empty():
+            waiting_for_disconnect.set()
+        frame = await incoming.get()
+        if frame["type"] == "websocket.disconnect":
+            disconnect_received.set()
+        return frame
+
+    async def send(frame):
+        outgoing.append(frame)
+
+    def slow_append(event, metadata):
+        assert release.wait(5)
+        append(event, metadata)
+
+    async def finish_greeting(ws):
+        await send_chat_done(ws)
+        await incoming.put({"type": "websocket.disconnect", "code": 1001})
+        await asyncio.wait_for(disconnect_received.wait(), 2)
+
+    monkeypatch.setattr(session_ledger, "log_event", slow_append)
+    monkeypatch.setattr(brain_server, "send_chat_done", finish_greeting)
+    ws = WebSocket(
+        {
+            "type": "websocket",
+            "client": ("127.0.0.1", 50000),
+            "headers": [(b"host", b"localhost"), (b"origin", b"http://localhost")],
+        },
+        receive,
+        send,
+    )
+    session = asyncio.create_task(brain_server.websocket_endpoint(ws))
+    try:
+        await asyncio.wait_for(waiting_for_disconnect.wait(), 2)
+        release.set()
+        await asyncio.wait_for(session, 2)
+    finally:
+        release.set()
+        session.cancel()
+        await asyncio.gather(session, return_exceptions=True)
+
+    messages = [json.loads(frame["text"]) for frame in outgoing if frame["type"] == "websocket.send"]
+    assert [message["type"] for message in messages] == ["chat", "chat_done"]
+    assert len(_initialization_events(session_ledger)) == 1
+    assert not _ACTIVE_WS_SESSIONS

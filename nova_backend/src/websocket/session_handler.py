@@ -1700,6 +1700,11 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
             GovernorMediator.clear_stale_sessions()
             try:
                 if pending_input:
+                    # A disconnect already received during the handoff takes precedence.
+                    if startup_receive is not None and startup_receive.done():
+                        frame = startup_receive.result()
+                        if frame["type"] == "websocket.disconnect":
+                            raise WebSocketDisconnect(frame.get("code", 1000))
                     raw = pending_input.popleft()
                 elif startup_receive is not None:
                     frame = await asyncio.wait_for(startup_receive, timeout=ws_idle_timeout_seconds)
