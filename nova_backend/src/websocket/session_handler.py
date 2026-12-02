@@ -6,6 +6,7 @@ import os
 import re
 import time
 import uuid
+from collections import deque
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -754,6 +755,51 @@ def untrusted_quoted_content_response(text: str) -> str:
     )
 
 
+async def _await_working_context(ws: WebSocket, build, pending: deque[str], max_bytes: int):
+    """Monitor disconnects while the worker completes the durable session audit."""
+    receive = getattr(ws, "receive", None)
+    if receive is None:
+        # In-process socket adapters without raw ASGI frames have no disconnect monitor.
+        return await asyncio.to_thread(build), None
+
+    initialization = asyncio.create_task(asyncio.to_thread(build))
+    inbound = asyncio.create_task(receive())
+    buffered_bytes = 0
+    handed_off = False
+    try:
+        while True:
+            ready, _ = await asyncio.wait(
+                (initialization, inbound), return_when=asyncio.FIRST_COMPLETED
+            )
+            if inbound in ready:
+                frame = inbound.result()
+                if frame["type"] == "websocket.disconnect":
+                    raise WebSocketDisconnect(frame.get("code", 1000))
+                raw = frame.get("text")
+                if raw is None:
+                    await ws.close(code=1003, reason="Nova requires text frames.")
+                    raise WebSocketDisconnect(1003)
+                buffered_bytes += len(raw.encode("utf-8"))
+                if len(pending) >= 32 or buffered_bytes > max_bytes:
+                    await ws.close(code=1009, reason="Too much input before Nova is ready.")
+                    raise WebSocketDisconnect(1009)
+                pending.append(raw)
+                inbound = asyncio.create_task(receive())
+            if initialization in ready:
+                context = initialization.result()
+                # Keep the pending receive alive. Cancelling it at the handoff
+                # could discard a frame already handed over by the ASGI server.
+                handed_off = True
+                return context, inbound
+    finally:
+        # Cancellation abandons this session, even if an audit already in progress
+        # still finishes in the worker. The worker never registers the session.
+        if not handed_off:
+            initialization.cancel()
+            inbound.cancel()
+            await asyncio.gather(initialization, inbound, return_exceptions=True)
+
+
 async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
     """Run Nova's websocket session loop using the assembled runtime module as deps."""
     log = deps.log
@@ -972,23 +1018,32 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
 
     session_id = str(uuid.uuid4())
     session_record: dict[str, Any] | None = None
-    if callable(getattr(ws, "close", None)) and max_dashboard_sessions > 0:
-        session_record = {"id": session_id, "ws": ws, "opened_at": time.monotonic()}
-        _ACTIVE_WS_SESSIONS.append(session_record)
-        stale_records = _ACTIVE_WS_SESSIONS[:-max_dashboard_sessions]
-        del _ACTIVE_WS_SESSIONS[:-max_dashboard_sessions]
-        for stale in stale_records:
-            stale_ws = stale.get("ws")
-            if stale_ws is ws or not callable(getattr(stale_ws, "close", None)):
-                continue
-            try:
-                await stale_ws.close(code=1001, reason="Older Nova dashboard session replaced.")
-            except Exception:
-                pass
     governor = RUNTIME_GOVERNOR
     general_chat_skill = build_general_chat_skill(network=governor.network)
     personality_agent = _Phase42PersonalityAgent() if _Phase42PersonalityAgent is not None else None
-    working_context = WorkingContextStore(session_id=session_id, ledger=governor.ledger)
+    pending_input: deque[str] = deque()
+    try:
+        working_context, startup_receive = await _await_working_context(
+            ws,
+            lambda: WorkingContextStore(
+                session_id=session_id, ledger=governor.ledger, require_initial_audit=True
+            ),
+            pending_input,
+            WS_INPUT_MAX_BYTES,
+        )
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        log.exception("WebSocket working context initialization failed")
+        try:
+            await ws.close(code=1011, reason="Nova could not initialize the session.")
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+        return
+    if startup_receive is not None:
+        owner = asyncio.current_task()
+        if owner is not None:
+            owner.add_done_callback(lambda _, receive_task=startup_receive: receive_task.cancel())
     project_threads = ProjectThreadStore(session_id=session_id, ledger=governor.ledger)
     notification_schedules = NotificationScheduleStore()
     pattern_reviews = PatternReviewStore()
@@ -1137,7 +1192,6 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
         return capability_id, result
 
     initial_trust_refresh_task: asyncio.Task[None] | None = None
-    run_event_queue = run_event_hub.subscribe()
     run_event_relay_task: asyncio.Task[None] | None = None
 
     async def _relay_run_status_events() -> None:
@@ -1183,10 +1237,9 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
         await send_chat_done(ws)
     except WebSocketDisconnect:
         log.info("WebSocket disconnected during startup greeting")
-        run_event_hub.unsubscribe(run_event_queue)
-        thought_store.clear_session(session_id)
-        GovernorMediator.clear_session(session_id)
         return
+
+    run_event_queue = run_event_hub.subscribe()
 
     async def _send_initial_trust_status() -> None:
         await asyncio.sleep(0.2)
@@ -1630,10 +1683,40 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
         return True
 
     try:
+        if callable(getattr(ws, "close", None)) and max_dashboard_sessions > 0:
+            session_record = {"id": session_id, "ws": ws, "opened_at": time.monotonic()}
+            _ACTIVE_WS_SESSIONS.append(session_record)
+            stale_records = _ACTIVE_WS_SESSIONS[:-max_dashboard_sessions]
+            del _ACTIVE_WS_SESSIONS[:-max_dashboard_sessions]
+            for stale in stale_records:
+                stale_ws = stale.get("ws")
+                if stale_ws is ws or not callable(getattr(stale_ws, "close", None)):
+                    continue
+                try:
+                    await stale_ws.close(code=1001, reason="Older Nova dashboard session replaced.")
+                except Exception:
+                    pass
         while True:
             GovernorMediator.clear_stale_sessions()
             try:
-                raw = await asyncio.wait_for(ws.receive_text(), timeout=ws_idle_timeout_seconds)
+                if pending_input:
+                    # A disconnect already received during the handoff takes precedence.
+                    if startup_receive is not None and startup_receive.done():
+                        frame = startup_receive.result()
+                        if frame["type"] == "websocket.disconnect":
+                            raise WebSocketDisconnect(frame.get("code", 1000))
+                    raw = pending_input.popleft()
+                elif startup_receive is not None:
+                    frame = await asyncio.wait_for(startup_receive, timeout=ws_idle_timeout_seconds)
+                    startup_receive = None
+                    if frame["type"] == "websocket.disconnect":
+                        raise WebSocketDisconnect(frame.get("code", 1000))
+                    raw = frame.get("text")
+                    if raw is None:
+                        await ws.close(code=1003, reason="Nova requires text frames.")
+                        break
+                else:
+                    raw = await asyncio.wait_for(ws.receive_text(), timeout=ws_idle_timeout_seconds)
             except asyncio.TimeoutError:
                 log.info("WebSocket idle timeout after %ss; closing stale session", ws_idle_timeout_seconds)
                 try:
