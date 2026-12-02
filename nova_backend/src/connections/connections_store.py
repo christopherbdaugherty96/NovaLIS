@@ -19,9 +19,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.connectors.google_workspace.credential_vault import SecretProtector, WindowsDpapiProtector
 from src.durability.maintenance import authoritative_mutation, mutation_scope
 from src.utils.persistent_state import runtime_path, shared_path_lock, write_json_atomic
+from src.utils.windows_dpapi import SecretProtector, WindowsDpapiProtector
 
 # ---------------------------------------------------------------------------
 # Provider registry — canonical list of what Nova can connect to

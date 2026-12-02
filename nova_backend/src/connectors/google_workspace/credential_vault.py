@@ -2,94 +2,26 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 from pathlib import Path
-from typing import Protocol
 
 from src.connectors.google_workspace.models import GoogleStoredCredential
 from src.durability.maintenance import authoritative_mutation
 from src.utils.persistent_state import runtime_path, shared_path_lock, write_json_atomic
+from src.utils.windows_dpapi import SecretProtector
+from src.utils.windows_dpapi import WindowsDpapiProtector as _SharedWindowsDpapiProtector
 
 
 class GoogleCredentialVaultError(RuntimeError):
     pass
 
 
-class SecretProtector(Protocol):
-    protection_name: str
+class WindowsDpapiProtector(_SharedWindowsDpapiProtector):
+    """Preserve the Google vault's protector API and error contract."""
 
-    def protect(self, plaintext: bytes) -> bytes: ...
-
-    def unprotect(self, ciphertext: bytes) -> bytes: ...
-
-
-class WindowsDpapiProtector:
-    """Protect secrets for the current Windows user with native DPAPI."""
-
-    protection_name = "windows_dpapi_current_user"
     _DESCRIPTION = "Nova Google Workspace credentials"
-    _UI_FORBIDDEN = 0x01
-
-    @staticmethod
-    def _require_windows() -> None:
-        if os.name != "nt":
-            raise GoogleCredentialVaultError(
-                "Secure Google credential storage requires Windows DPAPI on this build."
-            )
-
-    def protect(self, plaintext: bytes) -> bytes:
-        self._require_windows()
-        return self._crypt(plaintext, decrypt=False)
-
-    def unprotect(self, ciphertext: bytes) -> bytes:
-        self._require_windows()
-        return self._crypt(ciphertext, decrypt=True)
-
-    def _crypt(self, value: bytes, *, decrypt: bool) -> bytes:
-        import ctypes
-        from ctypes import wintypes
-
-        class DataBlob(ctypes.Structure):
-            _fields_ = [
-                ("cbData", wintypes.DWORD),
-                ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
-            ]
-
-        buffer = ctypes.create_string_buffer(value, len(value))
-        input_blob = DataBlob(
-            len(value),
-            ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)),
-        )
-        output_blob = DataBlob()
-        crypt32 = ctypes.windll.crypt32
-        kernel32 = ctypes.windll.kernel32
-
-        if decrypt:
-            ok = crypt32.CryptUnprotectData(
-                ctypes.byref(input_blob),
-                None,
-                None,
-                None,
-                None,
-                self._UI_FORBIDDEN,
-                ctypes.byref(output_blob),
-            )
-        else:
-            ok = crypt32.CryptProtectData(
-                ctypes.byref(input_blob),
-                ctypes.c_wchar_p(self._DESCRIPTION),
-                None,
-                None,
-                None,
-                self._UI_FORBIDDEN,
-                ctypes.byref(output_blob),
-            )
-        if not ok:
-            raise GoogleCredentialVaultError("Windows could not protect Google credentials.")
-        try:
-            return ctypes.string_at(output_blob.pbData, output_blob.cbData)
-        finally:
-            kernel32.LocalFree(output_blob.pbData)
+    _error_type = GoogleCredentialVaultError
+    _subject = "Google credentials"
+    _unsupported_message = "Secure Google credential storage requires Windows DPAPI on this build."
 
 
 class EncryptedGoogleCredentialVault:
