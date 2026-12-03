@@ -1,6 +1,10 @@
 import importlib
+from contextlib import nullcontext
 
 import pytest
+from src.durability.maintenance import exclusive_control_lock
+from src.openclaw.agent_runner import OpenClawAgentRunner
+from src.openclaw.agent_runtime_store import OpenClawAgentRuntimeStore
 from src.providers.openai_responses_lane import (
     OpenAIResponsesLane,
     OpenAIResponsesLaneError,
@@ -220,3 +224,81 @@ def test_reservation_is_required_before_transport(monkeypatch, tmp_path):
         lane.summarize_task_report(
             prompt="Synthetic", system_prompt="", model="gpt-5.4-mini", request_id="unfunded"
         )
+
+class _TaskReportTransport:
+    def __init__(self):
+        self.attempt_ids = []
+
+    def request(self, *args, request_id, **kwargs):
+        self.attempt_ids.append(request_id)
+        return {
+            "data": {
+                "output_text": "Synthetic task report.",
+                "usage": {"input_tokens": 2, "output_tokens": 1},
+            },
+        }
+
+
+def _task_report_runner(monkeypatch, tmp_path, transport):
+    runner = OpenClawAgentRunner(
+        store=OpenClawAgentRuntimeStore(tmp_path / "agent_runtime.json"),
+        openai_lane=OpenAIResponsesLane(network=transport),
+    )
+
+    async def collect(_template_id):
+        return {"market_summary": "Synthetic market update."}
+
+    monkeypatch.setattr(runner, "_collect_payload", collect)
+    monkeypatch.setattr(runner, "_summarize_with_local_model", lambda *_: "")
+    return runner
+
+
+@pytest.mark.asyncio
+async def test_task_report_attempt_is_scoped_to_run_and_survives_reopen(monkeypatch, tmp_path):
+    settings, usage = _install_stores(monkeypatch, tmp_path)
+    settings.set_permission("metered_openai_enabled", True, source="test")
+    settings.set_provider_policy(routing_mode="budgeted_fallback", source="test")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-key")
+    _authorize_synthetic_pilot(usage)
+    transport = _TaskReportTransport()
+    runner = _task_report_runner(monkeypatch, tmp_path, transport)
+    first = await runner.run_template("market_watch", triggered_by="test")
+    first_id = first["run_record"]["envelope_id"]
+    assert first["summary_route"] == "openai_metered"
+    assert transport.attempt_ids == [f"openclaw_{first_id}_openai"]
+
+    _, reopened_usage = _install_stores(monkeypatch, tmp_path)
+    runner = _task_report_runner(monkeypatch, tmp_path, transport)
+    assert runner._summarize_with_metered_openai(first_id, first["template"], "Synthetic retry") is None
+    assert transport.attempt_ids == [f"openclaw_{first_id}_openai"]
+
+    second = await runner.run_template("market_watch", triggered_by="test")
+    second_id = second["run_record"]["envelope_id"]
+    assert second["summary_route"] == "openai_metered"
+    assert second_id != first_id
+    assert transport.attempt_ids == [f"openclaw_{first_id}_openai", f"openclaw_{second_id}_openai"]
+    assert reopened_usage.snapshot()["event_count"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["corrupt", "locked", "ceiling"])
+async def test_task_report_completes_locally_when_accounting_denies(monkeypatch, tmp_path, denial):
+    settings, usage = _install_stores(monkeypatch, tmp_path)
+    settings.set_permission("metered_openai_enabled", True, source="test")
+    settings.set_provider_policy(routing_mode="budgeted_fallback", source="test")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-key")
+    _authorize_synthetic_pilot(usage, ceiling=1)
+    path = tmp_path / "provider_usage.json"
+    if denial == "corrupt":
+        path.write_text("{invalid", encoding="utf-8")
+    lock = exclusive_control_lock(path.with_suffix(".write.lock")) if denial == "locked" else nullcontext()
+    transport = _TaskReportTransport()
+    runner = _task_report_runner(monkeypatch, tmp_path, transport)
+
+    with lock:
+        result = await runner.run_template("market_watch", triggered_by="test")
+
+    assert transport.attempt_ids == []
+    assert result["run_record"]["status"] == "completed"
+    assert result["summary_route"] == "deterministic_fallback"
+    assert "could not use a hosted summary" in result["usage_meta"]["summary"]
