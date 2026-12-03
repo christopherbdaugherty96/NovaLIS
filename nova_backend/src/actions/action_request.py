@@ -29,6 +29,8 @@ class ActionRequest:
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
 
+    hosted_turn: tuple[str, str, str] | None = None
+
     def __post_init__(self):
         """
         Freeze the params dictionary by replacing it with an immutable proxy.

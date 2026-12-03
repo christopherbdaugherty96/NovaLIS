@@ -21,7 +21,17 @@ class ExternalReasoningExecutor:
     def __init__(self) -> None:
         self._verification = ResponseVerificationExecutor()
 
-    def execute(self, request) -> ActionResult:
+    def execute(self, request, *, synthetic_pilot=None) -> ActionResult:
+        if (request.params or {}).get("operation") == "synthetic_hosted_chat":
+            if (
+                synthetic_pilot is None
+                or not getattr(request, "hosted_turn", None)
+                or not runtime_settings_store.is_permission_enabled("external_reasoning_enabled")
+                or not runtime_settings_store.is_permission_enabled("metered_openai_enabled")
+            ):
+                return ActionResult.failure("Synthetic hosted chat is unavailable.", request_id=request.request_id)
+            return synthetic_pilot.execute(request)
+
         text = str((request.params or {}).get("text") or "").strip()
         if not runtime_settings_store.is_permission_enabled("external_reasoning_enabled"):
             payload = {

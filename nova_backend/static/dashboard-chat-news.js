@@ -2419,6 +2419,41 @@ function beginTrackedChatTurn() {
   stopWidgetAutoRefresh();
 }
 
+let syntheticHostedActionsSocket = null;
+
+function installSyntheticHostedActions(socket) {
+  const chat = $("chat-log");
+  if (!chat || syntheticHostedActionsSocket === socket) return;
+  $("synthetic-hosted-actions")?.remove();
+  syntheticHostedActionsSocket = socket;
+  const actions = document.createElement("div");
+  actions.id = "synthetic-hosted-actions";
+  for (const [fixture, label] of [
+    ["cedar", "Hosted pilot: Cedar scenario"],
+    ["cedar_followup", "Hosted pilot: Cedar follow-up"],
+  ]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      if (manualTurnInFlight || waitingForAssistant || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      beginTrackedChatTurn();
+      waitingForAssistant = true;
+      setChatComposerBusy(true);
+      setThinkingBar(true);
+      if (!safeWSSend({ type: "synthetic_hosted_chat", fixture, turn_id: activeManualTurnId })) {
+        clearActiveManualTurn("Failed");
+      }
+    });
+    actions.appendChild(button);
+  }
+  chat.before(actions);
+  socket.addEventListener("close", () => {
+    actions.remove();
+    if (syntheticHostedActionsSocket === socket) syntheticHostedActionsSocket = null;
+  }, { once: true });
+}
+
 function sendTrackedChatRequest(text, channel = "text", invocationSource = "") {
   const normalizedChannel = String(channel).toLowerCase() === "voice" ? "voice" : "text";
   const payload = {
@@ -2976,6 +3011,27 @@ function connectWebSocket() {
       case "run_status":
         applyOpenClawRunStatusEvent(msg.data || {});
         break;
+      case "synthetic_hosted_ready":
+        installSyntheticHostedActions(ws);
+        break;
+      case "synthetic_hosted_result": {
+        if (!manualTurnInFlight || msg.turn_id !== activeManualTurnId || abandonedTurns.has(msg.turn_id)) break;
+        const chat = $("chat-log");
+        if (chat) {
+          const reply = document.createElement("div");
+          reply.className = "chat-assistant";
+          reply.textContent = "Synthetic hosted pilot: " + String(msg.message || "");
+          if (Number.isSafeInteger(msg.cost_nanos) && msg.cost_nanos >= 0) {
+            const cost = document.createElement("small");
+            cost.textContent = " Estimated hosted cost $" + (msg.cost_nanos / 1e9).toFixed(9);
+            reply.appendChild(cost);
+          }
+          chat.appendChild(reply);
+          chat.scrollTop = chat.scrollHeight;
+        }
+        clearActiveManualTurn(msg.success ? "Completed" : "Failed");
+        break;
+      }
       case "chat":
         if (manualTurnInFlight && msg.turn_id && msg.turn_id !== activeManualTurnId) break;
         if (msg.turn_id && _streamBubbles.has(msg.turn_id)) break;

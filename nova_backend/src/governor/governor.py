@@ -70,6 +70,7 @@ class Governor:
         # Lazy-loaded runtime components.
         self._registry = None
         self._network = None
+        self.synthetic_hosted_pilot = None
         self._ledger = None
         self._policy_validator = None
         self._capability_topology = None
@@ -306,6 +307,7 @@ class Governor:
         session_id: str | None = None,
         approval_id: str | None = None,
         activity_origin: str = "user_action",
+        hosted_turn_id: str | None = None,
     ) -> ActionResult:
         trusted_session_id = str(session_id or "").strip()[:128]
         trusted_activity_origin = normalize_activity_origin(activity_origin)
@@ -334,6 +336,21 @@ class Governor:
             return self._approval_refusal(capability_id, reason)
         except ApprovalGrantError:
             return self._approval_refusal(capability_id, "invalid_action_parameters")
+
+        hosted_turn = None
+        if capability_id == 62 and action_params.get("operation") == "synthetic_hosted_chat":
+            if (
+                self.synthetic_hosted_pilot is None
+                or not trusted_session_id
+                or not hosted_turn_id
+                or activity_origin != "user_action"
+                or set(action_params) != {"operation", "fixture"}
+            ):
+                return self._normalize_action_result(
+                    ActionResult.failure("Synthetic hosted chat is unavailable."),
+                    capability_id=capability_id,
+                )
+            hosted_turn = (trusted_session_id, hosted_turn_id, trusted_activity_origin)
 
         if capability_id in {49, 50, 56}:
             action_params[TRUSTED_ACTIVITY_ORIGIN_PARAM] = trusted_activity_origin
@@ -384,6 +401,7 @@ class Governor:
             capability_id=capability_id,
             params=action_params,
             approval_id=str(approval_id or "").strip() or None,
+            hosted_turn=hosted_turn,
         )
 
         try:
@@ -809,7 +827,10 @@ class Governor:
         elif req.capability_id == 62:
             from src.executors.external_reasoning_executor import ExternalReasoningExecutor
 
-            return ExternalReasoningExecutor().execute(req)
+            executor = ExternalReasoningExecutor()
+            if req.params.get("operation") == "synthetic_hosted_chat":
+                return executor.execute(req, synthetic_pilot=self.synthetic_hosted_pilot)
+            return executor.execute(req)
 
         elif req.capability_id == 31:
             from src.executors.response_verification_executor import ResponseVerificationExecutor
