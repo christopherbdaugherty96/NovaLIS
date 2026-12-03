@@ -163,7 +163,7 @@ async def test_agent_runner_builds_read_only_project_snapshot(monkeypatch, tmp_p
     monkeypatch.setattr(runner, "_project_root", lambda: project_root)
     openai_calls = {"count": 0}
 
-    def _fake_openai(_template, _prompt):
+    def _fake_openai(_run_id, _template, _prompt):
         openai_calls["count"] += 1
         return {"text": "should not be used"}
 

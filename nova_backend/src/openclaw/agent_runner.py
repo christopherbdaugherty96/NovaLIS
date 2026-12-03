@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.durability.maintenance import authoritative_mutation
+from src.durability.corruption import StateCorruptError
+from src.durability.maintenance import MaintenanceActiveError, authoritative_mutation
 from src.governor.network_mediator import NetworkMediator
 from src.llm import llm_gateway
 from src.openclaw.agent_personality_bridge import (
@@ -29,10 +30,15 @@ from src.openclaw.task_envelope import TaskEnvelope
 from src.openclaw.thinking_loop import ThinkingLoop
 from src.openclaw.tool_registry import get_tool_registry
 from src.personality.conversation_personality_agent import ConversationPersonalityAgent
-from src.providers.openai_responses_lane import OpenAIResponsesLane, OpenAIResponsesLaneError
+from src.providers.openai_responses_lane import (
+    OpenAIHostedAttemptError,
+    OpenAIResponsesLane,
+    OpenAIResponsesLaneError,
+)
 from src.skills.calendar import CalendarSkill
 from src.skills.news import NewsSkill
 from src.tasks.notification_schedule_store import NotificationScheduleStore
+from src.usage.provider_usage_store import PilotBudgetError
 
 # ---------------------------------------------------------------------------
 # PATCH A — Freeform goal tool allowlist
@@ -303,13 +309,18 @@ class OpenClawAgentRunner:
                     summary_route = "local_model"
                     usage_meta = self._local_usage_meta(prompt=prompt, summary=summarized)
 
-            if template_id not in {"morning_brief", "project_snapshot"} and not summarized:
-                openai_result = self._summarize_with_metered_openai(template, prompt)
+            openai_attempted = template_id not in {"morning_brief", "project_snapshot"} and not summarized
+            hosted_usage: dict[str, Any] = {}
+            if openai_attempted:
+                openai_result = self._summarize_with_metered_openai(envelope.id, template, prompt)
                 if openai_result:
                     summarized = str(openai_result.get("text") or "").strip()
-                    usage_meta = dict(openai_result.get("usage_meta") or {})
-                    summary_model = str(usage_meta.get("model_label") or "OpenAI").strip() or "OpenAI"
-                    summary_route = "openai_metered"
+                    if summarized:
+                        usage_meta = dict(openai_result.get("usage_meta") or {})
+                        summary_model = str(usage_meta.get("model_label") or "OpenAI").strip() or "OpenAI"
+                        summary_route = "openai_metered"
+                    else:
+                        hosted_usage = dict(openai_result.get("usage_meta") or {})
 
             self._check_cancel(envelope.id)
             raw_summary = summarized or fallback
@@ -318,8 +329,12 @@ class OpenClawAgentRunner:
                     template=template,
                     prompt=prompt,
                     summary=raw_summary,
-                    openai_attempted=not bool(summarized),
+                    openai_attempted=openai_attempted,
                 )
+            if hosted_usage:
+                fallback_summary = usage_meta["summary"]
+                usage_meta.update(hosted_usage)
+                usage_meta["summary"] = f"{fallback_summary} {hosted_usage['summary']}"
             self._update_run_progress(
                 envelope,
                 status_label="Delivering",
@@ -985,13 +1000,13 @@ class OpenClawAgentRunner:
             return clean
         return clean
 
-    def _summarize_with_metered_openai(self, template: dict[str, Any], prompt: str) -> dict[str, Any] | None:
-        plan = self._openai_lane.plan_for_openclaw_fallback()
-        if not bool(plan.get("allowed")):
-            return None
-
-        request_id = f"openclaw_{str(template.get('id') or 'task').strip()}_openai"
+    def _summarize_with_metered_openai(
+        self, run_id: str, template: dict[str, Any], prompt: str,
+    ) -> dict[str, Any] | None:
         try:
+            plan = self._openai_lane.plan_for_openclaw_fallback()
+            if not bool(plan.get("allowed")):
+                return None
             return self._openai_lane.summarize_task_report(
                 prompt=prompt,
                 system_prompt=(
@@ -999,11 +1014,13 @@ class OpenClawAgentRunner:
                     "Be useful first. Keep the tone warm without sounding eager."
                 ),
                 model=str(plan.get("preferred_model") or "gpt-5.4-mini").strip() or "gpt-5.4-mini",
-                request_id=request_id,
+                request_id=f"openclaw_{run_id}_openai",
                 max_output_tokens=220,
                 task_label=str(template.get("title") or "OpenClaw task report").strip() or "OpenClaw task report",
             )
-        except OpenAIResponsesLaneError:
+        except OpenAIHostedAttemptError as exc:
+            return {"usage_meta": exc.usage_meta}
+        except (OpenAIResponsesLaneError, PilotBudgetError, StateCorruptError, MaintenanceActiveError, OSError):
             return None
 
     @staticmethod
@@ -1038,7 +1055,7 @@ class OpenClawAgentRunner:
     ) -> dict[str, Any]:
         title = str(template.get("title") or "This run").strip() or "This run"
         detail = (
-            "Nova stayed off the metered lane and returned a deterministic fallback summary."
+            "Nova could not use a hosted summary for this run."
             if openai_attempted
             else "Nova stayed local and returned a deterministic fallback summary."
         )
