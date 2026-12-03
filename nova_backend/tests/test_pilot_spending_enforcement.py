@@ -161,3 +161,32 @@ def test_detection_revokes_other_instance_but_late_settlement_survives(tmp_path,
     with pytest.raises(PilotBudgetError, match="already been used"):
         _reserve(store, "in-flight", output=1)
     _reserve(store, "permitted", output=1)
+
+
+def test_two_slots_survive_restart_rollover_rollback_and_renewal(tmp_path, monkeypatch):
+    path = tmp_path / "usage.json"
+    checkpoint = path.with_suffix(".pilot-checkpoint.json")
+    store = _open_pilot(path)
+    _reserve(store, "settled", output=1)
+    assert store.settle_pilot_attempt("settled", input_tokens=0, output_tokens=0) == 0
+    old = (path.read_bytes(), checkpoint.read_bytes())
+    _reserve(store, "uncertain", output=1)
+    assert _store(path).snapshot()
+    latest = (path.read_bytes(), checkpoint.read_bytes())
+    path.write_bytes(old[0])
+    checkpoint.write_bytes(old[1])
+    with pytest.raises(PilotBudgetError, match="reconciliation"):
+        _reserve(store, "rolled back", output=1)
+    path.write_bytes(latest[0])
+    checkpoint.write_bytes(latest[1])
+
+    monkeypatch.setattr(import_module("src.usage.provider_usage_store"), "_utc_day", lambda: "2030-01-02")
+    restarted = _store(path)
+    restarted.reauthorize_pilot()
+    restarted.snapshot()
+    with pytest.raises(PilotBudgetError, match="two-attempt limit"):
+        _reserve(restarted, "third", output=1)
+    assert restarted.settle_pilot_attempt("uncertain", input_tokens=0, output_tokens=0) == 0
+    with pytest.raises(PilotBudgetError, match="two-attempt limit"):
+        _reserve(restarted, "third", output=1)
+    assert len(json.loads(path.read_text())["pilot"]["attempts"]) == 2

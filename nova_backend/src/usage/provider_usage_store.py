@@ -75,6 +75,7 @@ class ProviderUsageStore:
     SCHEMA_VERSION = "1.1"
     DEFAULT_DAILY_TOKEN_BUDGET = 12000
     DEFAULT_WARNING_RATIO = 0.8
+    MAX_PILOT_ATTEMPTS = 2
 
     def __init__(
         self,
@@ -354,6 +355,10 @@ class ProviderUsageStore:
             attempts = pilot["attempts"]
             if attempt_id in attempts:
                 raise PilotBudgetError("This pilot attempt ID has already been used.")
+            # Every durable reservation consumes a slot, including an uncertain
+            # send or a later zero-cost settlement. Renewing authority never deletes attempts.
+            if len(attempts) >= self.MAX_PILOT_ATTEMPTS:
+                raise PilotBudgetError("The pilot's two-attempt limit has been reached.")
             reserve = pilot["input_bound"] * pilot["input_price"] + max_output_tokens * pilot["output_price"]
             committed = sum(item.get("settled", item["reserved"]) for item in attempts.values())
             if committed + reserve > pilot["ceiling"]:

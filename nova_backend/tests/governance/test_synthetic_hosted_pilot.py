@@ -355,25 +355,28 @@ def test_dashboard_buttons_run_real_synthetic_turns(pilot_app):
         """)
         page.goto(ORIGIN)
         replies = page.locator("#chat-log .chat-assistant").filter(has_text="Synthetic advisory reply.")
-        for index, label in enumerate(("Hosted pilot: Cedar scenario", "Hosted pilot: Cedar follow-up"), 1):
-            page.get_by_role("button", name=label).click(timeout=8000)
-            playwright.expect(replies).to_have_count(index)
-            assert replies.last.get_by_role("button").count() == 0
+        page.get_by_role("button", name="Hosted pilot: Cedar scenario").click(timeout=8000)
+        playwright.expect(replies).to_have_count(1)
+        assert replies.last.get_by_role("button").count() == 0
+        playwright.expect(replies.last).to_contain_text("Estimated hosted cost")
+
+        pilot_app.outcomes.kind = "timeout"
+        page.get_by_role("button", name="Hosted pilot: Cedar follow-up").click()
+        playwright.expect(page.locator("#chat-log .chat-assistant").last).to_contain_text("Hosted cost unknown")
         assert [frame["fixture"] for frame in browser_frames] == ["cedar", "cedar_followup"]
+
+        # Hold the third turn's denial until Stop reconnects. No extra provider
+        # call is made, and the abandoned reply stays out of the visible chat.
         page.get_by_role("button", name="Hosted pilot: Cedar scenario").click()
         playwright.expect(page.locator("#stop-btn")).to_be_visible()
         page.locator("#stop-btn").click()
         playwright.expect(page.get_by_role("button", name="Hosted pilot: Cedar scenario")).to_be_visible()
-        playwright.expect(replies).to_have_count(2)
-        assert len(pilot_app.sends) == 3
-        playwright.expect(replies.last).to_contain_text("Estimated hosted cost")
-        pilot_app.outcomes.kind = "timeout"
-        page.get_by_role("button", name="Hosted pilot: Cedar scenario").click()
-        playwright.expect(page.locator("#chat-log .chat-assistant").last).to_contain_text("Hosted cost unknown")
-        pilot_app.settings.set_permission("metered_openai_enabled", False, source="test")
+        playwright.expect(replies).to_have_count(1)
+        playwright.expect(page.locator("#chat-log .chat-assistant").last).to_contain_text("Stopped waiting")
+
         page.get_by_role("button", name="Hosted pilot: Cedar scenario").click()
         playwright.expect(page.locator("#chat-log .chat-assistant").last).to_contain_text("No provider request sent")
-        assert len(pilot_app.sends) == 4
+        assert len(pilot_app.sends) == 2
         assert external_requests == []
 
 
@@ -510,3 +513,9 @@ def test_rolled_back_accounting_pair_is_denied_before_transport(pilot_app):
         pilot_app.turn_ids[-1] = "ui-turn-1-4"
         assert send_turn(ws, turn_id="ui-turn-1-4", fixture="cedar_followup")["success"]
         assert len(pilot_app.dns_calls) == len(pilot_app.sends) == 2
+
+
+def test_network_mediator_http_adapters_do_not_retry():
+    with NetworkMediator._new_session() as session:
+        for scheme in ("http://", "https://"):
+            assert session.get_adapter(scheme).max_retries.total == 0
