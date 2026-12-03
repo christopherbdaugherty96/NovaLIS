@@ -338,7 +338,16 @@ class ProviderUsageStore:
             raise PilotBudgetError("Pilot accounting could not be persisted.") from None
 
     @authoritative_mutation
-    def reserve_pilot_attempt(self, attempt_id: str, *, model: str, max_output_tokens: int) -> None:
+    def suspend_pilot(self) -> None:
+        """Revoke spending authority while preserving accounting for settlement."""
+        with self._pilot_lock() as evidence:
+            self._revoke_pilot_authority(evidence)
+
+    @authoritative_mutation
+    def reserve_pilot_attempt(
+        self, attempt_id: str, *, model: str, max_output_tokens: int,
+        expected_terms: dict[str, int] | None = None,
+    ) -> None:
         if not attempt_id.strip():
             raise PilotBudgetError("A durable attempt ID is required.")
         with self._pilot_lock() as evidence:
@@ -350,6 +359,10 @@ class ProviderUsageStore:
                 raise PilotBudgetError("Pilot authorization must be renewed.")
             if pilot["blocked"] or model != pilot["model"]:
                 raise PilotBudgetError("Pilot model or accounting is blocked.")
+            if expected_terms is not None and any(
+                pilot.get(field) != value for field, value in expected_terms.items()
+            ):
+                raise PilotBudgetError("Pilot accounting does not match the requested contract.")
             if type(max_output_tokens) is not int or not 0 < max_output_tokens <= pilot["output_bound"]:
                 raise PilotBudgetError("Requested output exceeds the pilot contract.")
             attempts = pilot["attempts"]

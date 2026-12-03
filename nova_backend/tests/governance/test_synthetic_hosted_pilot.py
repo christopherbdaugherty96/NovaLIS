@@ -19,9 +19,11 @@ from src.providers.synthetic_hosted_pilot import (
     CALLER,
     FIXTURES,
     MODEL,
+    PROPOSED_MODEL,
     PURPOSE,
     SYNTHETIC_KEY,
     SyntheticHostedPilot,
+    prepare_proposed_pilot,
 )
 from src.settings.runtime_settings_store import RuntimeSettingsStore
 from src.usage.provider_usage_store import ProviderUsageStore
@@ -40,7 +42,9 @@ def receipt_fingerprint(value):
 
 
 @pytest.fixture
-def pilot_app(monkeypatch, tmp_path):
+def pilot_app(monkeypatch, tmp_path, request):
+    mode = getattr(request, "param", "original")
+    proposed = mode.startswith("proposed")
     from src import brain_server
 
     monkeypatch.delenv("NOVA_RUNTIME_PROFILE", raising=False)
@@ -60,8 +64,12 @@ def pilot_app(monkeypatch, tmp_path):
     usage_path = tmp_path / "usage.json"
     usage = ProviderUsageStore(usage_path, pilot_container=tmp_path / "container")
     usage.initialize_pilot(
-        ceiling_nanos=100000, model=MODEL, context_token_bound=500,
-        output_token_bound=64, input_nanos_per_token=10, output_nanos_per_token=20,
+        ceiling_nanos=610_000_000 if mode == "proposed" else 100_000,
+        model=PROPOSED_MODEL if proposed else MODEL,
+        context_token_bound=400_000 if proposed else 500,
+        output_token_bound=64,
+        input_nanos_per_token=750 if proposed else 10,
+        output_nanos_per_token=4_500 if proposed else 20,
     )
     headers = {"Authorization": f"Bearer {SYNTHETIC_KEY}", "Content-Type": "application/json"}
     payload = {
@@ -104,7 +112,15 @@ def pilot_app(monkeypatch, tmp_path):
         attempts = json.loads(usage_path.read_text())["pilot"]["attempts"]
         attempt = hashlib.sha256(f"{session}:{pending_turn}".encode()).hexdigest()
         assert "settled" not in attempts[attempt]
-        assert attempts[attempt]["reserved"] == 6280
+        assert attempts[attempt]["reserved"] == (300_288_000 if proposed else 6280)
+        if proposed:
+            payload = kwargs["json"]
+            assert payload["model"] == PROPOSED_MODEL
+            assert payload["service_tier"] == "default"
+            assert payload["reasoning"] == {"effort": "none"}
+            assert payload["truncation"] == "disabled"
+            assert payload["max_output_tokens"] == 64
+            assert set(payload) == {"model", "input", "store", "service_tier", "reasoning", "truncation", "max_output_tokens"}
         record = json.loads(receipt)
         assert record["request_id"] == receipt_fingerprint(attempt)
         assert record["session_id"] == receipt_fingerprint(session)
@@ -113,6 +129,17 @@ def pilot_app(monkeypatch, tmp_path):
         if transport_outcome.kind == "timeout":
             raise requests.Timeout("Synthetic timeout.")
         data = {"output_text": "Synthetic advisory reply.", "usage": {"input_tokens": 3, "output_tokens": 2}}
+        if proposed:
+            data.update(model=PROPOSED_MODEL, service_tier="default")
+            data["usage"]["total_tokens"] = 5
+            if transport_outcome.kind == "wrong_model":
+                data["model"] = MODEL
+            elif transport_outcome.kind == "wrong_tier":
+                data["service_tier"] = "priority"
+            elif transport_outcome.kind == "inconsistent_usage":
+                data["usage"]["total_tokens"] = 100
+            elif transport_outcome.kind == "out_of_bounds":
+                data["usage"].update(output_tokens=65, total_tokens=68)
         if transport_outcome.kind == "empty":
             data["output_text"] = ""
         elif transport_outcome.kind == "missing_usage":
@@ -123,20 +150,29 @@ def pilot_app(monkeypatch, tmp_path):
             json=lambda: data,
         )
 
-    mediator = OfflineNetworkMediator(
-        session_factory=lambda: SimpleNamespace(request=send), resolve_host=dns,
-        disclosure_policy=policy,
-        disclosure_evidence_sink=JsonlDisclosureEvidenceSink(
-            VerifiedLocalEvidenceTarget(evidence, locality_verified=True),
-        ),
-    )
+    sink = JsonlDisclosureEvidenceSink(VerifiedLocalEvidenceTarget(evidence, locality_verified=True))
+    def mock_session_factory():
+        return SimpleNamespace(request=send)
+
+    if proposed:
+        pilot = prepare_proposed_pilot(
+            enabled=True, credentials=credentials, usage=usage, evidence_sink=sink,
+            mock_session_factory=mock_session_factory, mock_resolve_host=dns,
+        )
+        mediator = pilot._mediator
+    else:
+        mediator = OfflineNetworkMediator(
+            session_factory=mock_session_factory, resolve_host=dns,
+            disclosure_policy=policy, disclosure_evidence_sink=sink,
+        )
+        pilot = SyntheticHostedPilot(credentials, usage, mediator)
     mediator.ledger = LedgerWriter(tmp_path / "network.jsonl")
+
     def unexpected_io(*args, **kwargs):
         pytest.fail("Real DNS or HTTP session attempted during offline acceptance.")
 
     monkeypatch.setattr("src.governor.network_mediator.socket.getaddrinfo", unexpected_io)
     monkeypatch.setattr("src.governor.network_mediator.requests.Session", unexpected_io)
-    pilot = SyntheticHostedPilot(credentials, usage, mediator)
     monkeypatch.setattr(brain_server.RUNTIME_GOVERNOR, "synthetic_hosted_pilot", pilot)
     return SimpleNamespace(
         client=TestClient(brain_server.app), credentials=credentials, mediator=mediator, settings=settings,
@@ -300,6 +336,7 @@ def test_disconnected_turn_still_settles(pilot_app, monkeypatch):
     assert len(pilot_app.sends) == 1
 
 
+@pytest.mark.parametrize("pilot_app", ["original", "proposed"], indirect=True)
 def test_dashboard_buttons_run_real_synthetic_turns(pilot_app):
     import anyio
     from tests.browser.dashboard_routes import ORIGIN, install_dashboard_routes
@@ -519,3 +556,50 @@ def test_network_mediator_http_adapters_do_not_retry():
     with NetworkMediator._new_session() as session:
         for scheme in ("http://", "https://"):
             assert session.get_adapter(scheme).max_retries.total == 0
+
+
+def test_proposed_composition_has_no_implicit_activation(monkeypatch):
+    monkeypatch.setenv("NOVA_HOSTED_PILOT_ENABLED", "1")
+    assert prepare_proposed_pilot() is None
+    with pytest.raises(ValueError, match="requires isolated"):
+        prepare_proposed_pilot(enabled=True)
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
+def test_proposed_contract_only_sends_two_exact_mock_requests(pilot_app):
+    pilot_app.turn_ids[:] = ["ui-turn-1-1", "ui-turn-1-2"]
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["cost_nanos"] == 11_250
+        assert send_turn(ws, turn_id="ui-turn-1-2", fixture="cedar_followup")["cost_nanos"] == 11_250
+        assert send_turn(ws, turn_id="ui-turn-1-3")["hosted_attempt_state"] == "denied"
+    assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 2
+    assert [
+        tuple(item["content"][0]["text"] for item in payload["input"])
+        for payload in pilot_app.sends
+    ] == [FIXTURES["cedar"], FIXTURES["cedar_followup"]]
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
+@pytest.mark.parametrize("outcome", ["wrong_model", "wrong_tier", "missing_usage", "inconsistent_usage", "out_of_bounds", "timeout"])
+def test_proposed_contract_holds_reservation_and_suspends_on_uncertainty(pilot_app, outcome):
+    pilot_app.outcomes.kind = outcome
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        first = send_turn(ws)
+        assert first["hosted_attempt_state"] == "uncertain" and first["cost_nanos"] is None
+        assert send_turn(ws, turn_id="ui-turn-1-2")["hosted_attempt_state"] == "denied"
+    assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 1
+    [attempt] = json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"].values()
+    assert attempt["reserved"] == 300_288_000 and "settled" not in attempt
+    assert (pilot_app.usage_path.parent / "container/control/provider-pilot/authorization-revoked.json").exists()
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed_wrong_budget"], indirect=True)
+def test_proposed_contract_rejects_different_budget_before_reservation(pilot_app):
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["hosted_attempt_state"] == "denied"
+    assert pilot_app.sends == pilot_app.dns_calls == []
+    assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == {}
