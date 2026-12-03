@@ -18,7 +18,7 @@ from src.governor.disclosure_policy import (
 )
 from src.governor.disclosure_transport import HttpDisclosureContext, disclosure_facts
 from src.governor.exceptions import DisclosureDeniedError, NetworkMediatorError
-from src.governor.network_mediator import NetworkMediator
+from src.governor.network_mediator import OfflineNetworkMediator
 from src.providers.openai_responses_lane import OpenAIResponsesLane
 from src.usage.provider_usage_store import PilotBudgetError, ProviderUsageStore
 
@@ -36,7 +36,9 @@ OUTPUT_LIMIT = 64
 class SyntheticHostedPilot:
     """Installed only by an isolated test harness with mocked transport."""
 
-    def __init__(self, credentials: ConnectionsStore, usage: ProviderUsageStore, mediator: NetworkMediator):
+    def __init__(self, credentials: ConnectionsStore, usage: ProviderUsageStore, mediator: OfflineNetworkMediator):
+        if not isinstance(mediator, OfflineNetworkMediator):
+            raise TypeError("Synthetic hosted pilot requires an offline NetworkMediator.")
         if credentials.injects_environment:
             raise ValueError("Synthetic credentials require an isolated Connections store.")
         self._credentials = credentials
@@ -53,7 +55,11 @@ class SyntheticHostedPilot:
             or type(fixture) is not str
             or fixture not in FIXTURES
         ):
-            return ActionResult.failure("Synthetic hosted turn denied.", request_id=request.request_id)
+            return ActionResult.failure(
+                "Synthetic hosted turn denied.",
+                structured_data={"hosted_attempt_state": "denied", "cost_nanos": 0},
+                request_id=request.request_id,
+            )
 
         attempt = hashlib.sha256(f"{session_id}:{turn_id}".encode()).hexdigest()
         url = OpenAIResponsesLane.API_URL
@@ -104,18 +110,29 @@ class SyntheticHostedPilot:
                 raise PilotBudgetError("Stale or missing synthetic credential.")
             self._usage.reserve_pilot_attempt(attempt, model=MODEL, max_output_tokens=OUTPUT_LIMIT)
         except (PilotBudgetError, OSError, MaintenanceActiveError):
-            return ActionResult.failure("Synthetic hosted turn denied before transmission.", request_id=request.request_id)
+            return ActionResult.failure(
+                "Synthetic hosted turn denied before transmission.",
+                structured_data={"hosted_attempt_state": "denied", "cost_nanos": 0},
+                request_id=request.request_id,
+            )
 
         try:
-            response = self._mediator.request(
-                62, "POST", url, headers=headers, json_payload=payload, timeout=30,
-                disclosure_classifier=classify, follow_redirects=False, request_id=attempt,
-                session_id=session_id,
+            response = OpenAIResponsesLane.request_synthetic_pilot(
+                self._mediator, payload=payload, headers=headers, classifier=classify,
+                attempt_id=attempt, session_id=session_id,
             )
         except DisclosureDeniedError:
-            return ActionResult.failure("Disclosure denied before transmission.", request_id=request.request_id)
+            return ActionResult.failure(
+                "Disclosure denied before transmission.",
+                structured_data={"hosted_attempt_state": "denied", "cost_nanos": 0},
+                request_id=request.request_id,
+            )
         except (NetworkMediatorError, OSError):
-            return ActionResult.failure("Hosted outcome unknown. Budget remains reserved.", request_id=request.request_id)
+            return ActionResult.failure(
+                "Hosted outcome and cost are unknown. Budget remains reserved.",
+                structured_data={"hosted_attempt_state": "uncertain", "cost_nanos": None},
+                request_id=request.request_id,
+            )
 
         data = response.get("data")
         usage = data.get("usage") if isinstance(data, dict) else None
@@ -126,7 +143,11 @@ class SyntheticHostedPilot:
                 output_tokens=usage.get("output_tokens") if isinstance(usage, dict) else None,
             )
         except (PilotBudgetError, OSError, MaintenanceActiveError):
-            return ActionResult.failure("Hosted usage could not be reconciled.", request_id=request.request_id)
+            return ActionResult.failure(
+                "Hosted usage could not be reconciled. Cost is unknown.",
+                structured_data={"hosted_attempt_state": "uncertain", "cost_nanos": None},
+                request_id=request.request_id,
+            )
 
         try:
             reply = OpenAIResponsesLane._extract_text(data)
@@ -135,11 +156,11 @@ class SyntheticHostedPilot:
         if not reply:
             return ActionResult.failure(
                 "Hosted response was unusable. Usage was recorded.",
-                structured_data={"cost_nanos": cost}, request_id=request.request_id,
+                structured_data={"hosted_attempt_state": "settled", "cost_nanos": cost}, request_id=request.request_id,
             )
         return ActionResult.ok(
             message="Synthetic hosted reply ready.",
-            structured_data={"advisory_text": reply, "cost_nanos": cost},
+            structured_data={"advisory_text": reply, "hosted_attempt_state": "settled", "cost_nanos": cost},
             request_id=request.request_id,
         )
 

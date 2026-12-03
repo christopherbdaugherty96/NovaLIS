@@ -1780,7 +1780,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     continue
                 success = False
                 message = "Synthetic hosted turn denied."
-                cost_nanos = None
+                hosted_attempt_state = "denied"
+                cost_nanos = 0
                 if set(msg) == {"type", "turn_id", "fixture"} and type(msg["fixture"]) is str:
                     try:
                         result = await asyncio.to_thread(
@@ -1797,10 +1798,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         success = result.success
                         details = result.structured_data
                         message = details.get("advisory_text", result.message)
+                        hosted_attempt_state = details.get("hosted_attempt_state", "uncertain")
                         cost_nanos = details.get("cost_nanos")
                 await ws_send(ws, {
                     "type": "synthetic_hosted_result", "turn_id": turn_id,
                     "message": message, "success": success, "cost_nanos": cost_nanos,
+                    "hosted_attempt_state": hosted_attempt_state,
                 })
                 continue
 

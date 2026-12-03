@@ -29,7 +29,11 @@ class ExternalReasoningExecutor:
                 or not runtime_settings_store.is_permission_enabled("external_reasoning_enabled")
                 or not runtime_settings_store.is_permission_enabled("metered_openai_enabled")
             ):
-                return ActionResult.failure("Synthetic hosted chat is unavailable.", request_id=request.request_id)
+                return ActionResult.failure(
+                    "Synthetic hosted chat is unavailable.",
+                    structured_data={"hosted_attempt_state": "denied", "cost_nanos": 0},
+                    request_id=request.request_id,
+                )
             return synthetic_pilot.execute(request)
 
         text = str((request.params or {}).get("text") or "").strip()

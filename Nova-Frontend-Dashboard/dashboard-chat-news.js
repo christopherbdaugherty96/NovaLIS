@@ -3021,9 +3021,17 @@ function connectWebSocket() {
           const reply = document.createElement("div");
           reply.className = "chat-assistant";
           reply.textContent = "Synthetic hosted pilot: " + String(msg.message || "");
-          if (Number.isSafeInteger(msg.cost_nanos) && msg.cost_nanos >= 0) {
+          if (msg.hosted_attempt_state === "settled" && Number.isSafeInteger(msg.cost_nanos) && msg.cost_nanos >= 0) {
             const cost = document.createElement("small");
             cost.textContent = " Estimated hosted cost $" + (msg.cost_nanos / 1e9).toFixed(9);
+            reply.appendChild(cost);
+          } else if (msg.hosted_attempt_state === "uncertain") {
+            const cost = document.createElement("small");
+            cost.textContent = " Hosted cost unknown.";
+            reply.appendChild(cost);
+          } else if (msg.hosted_attempt_state === "denied") {
+            const cost = document.createElement("small");
+            cost.textContent = " No provider request sent.";
             reply.appendChild(cost);
           }
           chat.appendChild(reply);

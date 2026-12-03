@@ -6,7 +6,11 @@ from typing import Any
 from src.durability.corruption import StateCorruptError
 from src.durability.maintenance import MaintenanceActiveError
 from src.governor.exceptions import DisclosureDeniedError
-from src.governor.network_mediator import NetworkMediator, NetworkMediatorError
+from src.governor.network_mediator import (
+    NetworkMediator,
+    NetworkMediatorError,
+    OfflineNetworkMediator,
+)
 from src.settings.runtime_settings_store import runtime_settings_store
 from src.usage.provider_usage_store import PilotBudgetError, provider_usage_store
 
@@ -95,6 +99,18 @@ class OpenAIResponsesLane:
             "preferred_model": preferred_model,
             "budget_state": budget_state,
         }
+
+    @classmethod
+    def request_synthetic_pilot(
+        cls, mediator: OfflineNetworkMediator, *, payload, headers, classifier, attempt_id, session_id,
+    ):
+        if not isinstance(mediator, OfflineNetworkMediator):
+            raise TypeError("Synthetic hosted pilot requires an offline NetworkMediator.")
+        return mediator.request(
+            cls.CAPABILITY_ID, "POST", cls.API_URL, headers=headers, json_payload=payload,
+            timeout=30, disclosure_classifier=classifier, follow_redirects=False,
+            request_id=attempt_id, session_id=session_id,
+        )
 
     def summarize_task_report(
         self,

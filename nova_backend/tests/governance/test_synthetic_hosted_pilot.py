@@ -1,9 +1,11 @@
+import hashlib
 import json
 import os
 import socket
 from types import SimpleNamespace
 
 import pytest
+import requests
 from src.connections.connections_store import ConnectionsStore
 from src.governor.disclosure_policy import (
     DisclosurePolicy,
@@ -11,7 +13,7 @@ from src.governor.disclosure_policy import (
     VerifiedLocalEvidenceTarget,
 )
 from src.governor.disclosure_transport import disclosure_facts
-from src.governor.network_mediator import NetworkMediator
+from src.governor.network_mediator import NetworkMediator, OfflineNetworkMediator
 from src.ledger.writer import LedgerWriter
 from src.providers.synthetic_hosted_pilot import (
     CALLER,
@@ -31,6 +33,10 @@ from tests.governance.test_hosted_conversation_disclosure_boundary import (
     _grant,
 )
 from tests.phase45._synthetic_credential_protector import SyntheticCredentialProtector
+
+
+def receipt_fingerprint(value):
+    return "sha256:" + hashlib.sha256(value.encode()).hexdigest()[:16]
 
 
 @pytest.fixture
@@ -70,15 +76,10 @@ def pilot_app(monkeypatch, tmp_path):
         facts=facts, caller=CALLER, purpose=PURPOSE, data=DATA,
     ),))
     evidence = tmp_path / "disclosure.jsonl"
-    mediator = NetworkMediator(
-        disclosure_policy=policy,
-        disclosure_evidence_sink=JsonlDisclosureEvidenceSink(
-            VerifiedLocalEvidenceTarget(evidence, locality_verified=True),
-        ),
-    )
-    mediator.ledger = LedgerWriter(tmp_path / "network.jsonl")
     sends = []
     dns_calls = []
+    turn_ids = []
+    transport_outcome = SimpleNamespace(kind="normal")
 
     def dns(*args, **kwargs):
         dns_calls.append(args)
@@ -93,21 +94,54 @@ def pilot_app(monkeypatch, tmp_path):
         assert json.loads(receipt)["decision"] == "allow"
         assert SYNTHETIC_KEY not in receipt
         assert "Fictional project" not in receipt
-        assert any("settled" not in item for item in json.loads(usage_path.read_text())["pilot"]["attempts"].values())
+        action = next(
+            item
+            for item in reversed([json.loads(line) for line in (tmp_path / "governor.jsonl").read_text().splitlines()])
+            if item["event_type"] == "ACTION_ATTEMPTED"
+        )
+        session = action["session_id"]
+        pending_turn = turn_ids[len(sends)]
+        attempts = json.loads(usage_path.read_text())["pilot"]["attempts"]
+        attempt = hashlib.sha256(f"{session}:{pending_turn}".encode()).hexdigest()
+        assert "settled" not in attempts[attempt]
+        assert attempts[attempt]["reserved"] == 6280
+        record = json.loads(receipt)
+        assert record["request_id"] == receipt_fingerprint(attempt)
+        assert record["session_id"] == receipt_fingerprint(session)
+        assert record["action_id"] == receipt_fingerprint(action["request_id"])
         sends.append(kwargs["json"])
+        if transport_outcome.kind == "timeout":
+            raise requests.Timeout("Synthetic timeout.")
+        data = {"output_text": "Synthetic advisory reply.", "usage": {"input_tokens": 3, "output_tokens": 2}}
+        if transport_outcome.kind == "empty":
+            data["output_text"] = ""
+        elif transport_outcome.kind == "missing_usage":
+            del data["usage"]
         return SimpleNamespace(
             status_code=200, content=b"{}", text="{}", is_redirect=False, is_permanent_redirect=False,
             raise_for_status=lambda: None,
-            json=lambda: {"output_text": "Synthetic advisory reply.", "usage": {"input_tokens": 3, "output_tokens": 2}},
+            json=lambda: data,
         )
 
-    monkeypatch.setattr("src.governor.network_mediator.socket.getaddrinfo", dns)
-    monkeypatch.setattr(mediator, "_new_session", lambda: SimpleNamespace(request=send))
+    mediator = OfflineNetworkMediator(
+        session_factory=lambda: SimpleNamespace(request=send), resolve_host=dns,
+        disclosure_policy=policy,
+        disclosure_evidence_sink=JsonlDisclosureEvidenceSink(
+            VerifiedLocalEvidenceTarget(evidence, locality_verified=True),
+        ),
+    )
+    mediator.ledger = LedgerWriter(tmp_path / "network.jsonl")
+    def unexpected_io(*args, **kwargs):
+        pytest.fail("Real DNS or HTTP session attempted during offline acceptance.")
+
+    monkeypatch.setattr("src.governor.network_mediator.socket.getaddrinfo", unexpected_io)
+    monkeypatch.setattr("src.governor.network_mediator.requests.Session", unexpected_io)
     pilot = SyntheticHostedPilot(credentials, usage, mediator)
     monkeypatch.setattr(brain_server.RUNTIME_GOVERNOR, "synthetic_hosted_pilot", pilot)
     return SimpleNamespace(
         client=TestClient(brain_server.app), credentials=credentials, mediator=mediator, settings=settings,
         sends=sends, dns_calls=dns_calls, usage_path=usage_path, governor=brain_server.RUNTIME_GOVERNOR,
+        turn_ids=turn_ids, outcomes=transport_outcome, usage=usage,
     )
 
 
@@ -125,12 +159,13 @@ def send_turn(ws, *, turn_id="ui-turn-1-1", fixture="cedar", **extra):
 
 
 def test_websocket_hosted_first_turn_and_fixture_followup(pilot_app):
+    pilot_app.turn_ids[:] = ["ui-turn-1-1", "ui-turn-1-2"]
     with pilot_app.client.websocket_connect("/ws") as ws:
         receive_type(ws, "synthetic_hosted_ready")
         first = send_turn(ws)
         followup = send_turn(ws, turn_id="ui-turn-1-2", fixture="cedar_followup")
         retry = send_turn(ws)
-    assert first["success"] and followup["success"]
+    assert first["success"] and followup["success"], (first, followup)
     assert first["turn_id"] == "ui-turn-1-1" and followup["turn_id"] == "ui-turn-1-2"
     assert retry["success"] is False
     assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 2
@@ -154,7 +189,9 @@ def test_websocket_hosted_denial_never_reaches_network(pilot_app, denial):
         pilot_app.settings.set_permission("metered_openai_enabled", False, source="test")
     with pilot_app.client.websocket_connect("/ws") as ws:
         receive_type(ws, "synthetic_hosted_ready")
-        assert send_turn(ws, **params)["success"] is False
+        result = send_turn(ws, **params)
+        assert result["success"] is False
+        assert result["hosted_attempt_state"] == "denied" and result["cost_nanos"] == 0
     assert pilot_app.sends == pilot_app.dns_calls == []
 
 
@@ -218,6 +255,7 @@ def test_synthetic_route_denies_in_trial(pilot_app, monkeypatch):
 
 
 def test_disconnected_turn_still_settles(pilot_app, monkeypatch):
+    pilot_app.turn_ids.append("ui-turn-1-1")
     from threading import Event, Timer
     from time import monotonic, sleep
 
@@ -294,6 +332,7 @@ def test_dashboard_buttons_run_real_synthetic_turns(pilot_app):
                 if command.get("type") != "synthetic_hosted_chat":
                     return
                 browser_frames.append(command)
+                pilot_app.turn_ids.append(command["turn_id"])
                 backend.send_text(raw)
                 result = backend.portal.call(matching, "synthetic_hosted_result", command["turn_id"])
                 if len(browser_frames) == 3:
@@ -327,4 +366,51 @@ def test_dashboard_buttons_run_real_synthetic_turns(pilot_app):
         playwright.expect(page.get_by_role("button", name="Hosted pilot: Cedar scenario")).to_be_visible()
         playwright.expect(replies).to_have_count(2)
         assert len(pilot_app.sends) == 3
+        playwright.expect(replies.last).to_contain_text("Estimated hosted cost")
+        pilot_app.outcomes.kind = "timeout"
+        page.get_by_role("button", name="Hosted pilot: Cedar scenario").click()
+        playwright.expect(page.locator("#chat-log .chat-assistant").last).to_contain_text("Hosted cost unknown")
+        pilot_app.settings.set_permission("metered_openai_enabled", False, source="test")
+        page.get_by_role("button", name="Hosted pilot: Cedar scenario").click()
+        playwright.expect(page.locator("#chat-log .chat-assistant").last).to_contain_text("No provider request sent")
+        assert len(pilot_app.sends) == 4
         assert external_requests == []
+
+
+@pytest.mark.parametrize(
+    ("outcome", "state", "cost"),
+    [("empty", "settled", 70), ("missing_usage", "uncertain", None), ("timeout", "uncertain", None)],
+)
+def test_end_to_end_hosted_failure_accounting(pilot_app, outcome, state, cost):
+    pilot_app.outcomes.kind = outcome
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        result = send_turn(ws)
+    assert not result["success"]
+    assert result["hosted_attempt_state"] == state
+    assert result["cost_nanos"] == cost
+    assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 1
+    [reservation] = json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"].values()
+    assert reservation.get("settled") == cost
+    if cost is None:
+        assert "settled" not in reservation
+
+
+def test_durable_evidence_write_failure_denies_before_io(pilot_app, monkeypatch):
+    def broken_append(_):
+        raise OSError("Synthetic evidence disk write failure.")
+
+    monkeypatch.setattr(pilot_app.mediator._disclosure_evidence_sink, "append", broken_append)
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        result = send_turn(ws)
+    assert not result["success"]
+    assert result["hosted_attempt_state"] == "denied"
+    assert result["cost_nanos"] == 0
+    assert pilot_app.sends == pilot_app.dns_calls == []
+
+
+def test_synthetic_pilot_rejects_live_mediator(pilot_app):
+    with pytest.raises(TypeError, match="offline NetworkMediator"):
+        SyntheticHostedPilot(pilot_app.credentials, pilot_app.usage, NetworkMediator())
