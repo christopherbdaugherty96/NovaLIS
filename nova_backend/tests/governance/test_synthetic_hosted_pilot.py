@@ -154,11 +154,16 @@ def pilot_app(monkeypatch, tmp_path, request):
     def mock_session_factory():
         return SimpleNamespace(request=send)
 
-    if proposed:
-        pilot = prepare_proposed_pilot(
-            enabled=True, credentials=credentials, usage=usage, evidence_sink=sink,
+    def build_proposed(accounting):
+        composition = prepare_proposed_pilot(
+            enabled=True, credentials=credentials, usage=accounting, evidence_sink=sink,
             mock_session_factory=mock_session_factory, mock_resolve_host=dns,
         )
+        composition._mediator.ledger = LedgerWriter(tmp_path / "network.jsonl")
+        return composition
+
+    if proposed:
+        pilot = build_proposed(usage)
         mediator = pilot._mediator
     else:
         mediator = OfflineNetworkMediator(
@@ -178,6 +183,7 @@ def pilot_app(monkeypatch, tmp_path, request):
         client=TestClient(brain_server.app), credentials=credentials, mediator=mediator, settings=settings,
         sends=sends, dns_calls=dns_calls, usage_path=usage_path, governor=brain_server.RUNTIME_GOVERNOR,
         turn_ids=turn_ids, outcomes=transport_outcome, usage=usage,
+        build_proposed=build_proposed, pilot=pilot, container=tmp_path / "container",
     )
 
 
@@ -603,3 +609,48 @@ def test_proposed_contract_rejects_different_budget_before_reservation(pilot_app
         assert send_turn(ws)["hosted_attempt_state"] == "denied"
     assert pilot_app.sends == pilot_app.dns_calls == []
     assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == {}
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
+@pytest.mark.parametrize("failure", ["timeout", "failed_suspension", "interrupted_before_suspension"])
+def test_proposed_contract_restart_cannot_send_until_pending_attempt_settles(pilot_app, monkeypatch, failure):
+    from src.usage.provider_usage_store import PilotBudgetError
+
+    def unavailable(*args):
+        raise PilotBudgetError("Synthetic suspension commit failed.")
+
+    def interrupted(*args):
+        raise RuntimeError("Synthetic interruption before suspension.")
+
+    if failure == "failed_suspension":
+        monkeypatch.setattr(pilot_app.usage, "suspend_pilot", unavailable)
+    elif failure == "interrupted_before_suspension":
+        monkeypatch.setattr(pilot_app.pilot, "_suspend_on_uncertainty", interrupted)
+
+    pilot_app.outcomes.kind = "timeout"
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["hosted_attempt_state"] == "uncertain"
+    assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 1
+    attempts = json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"]
+    [attempt_id] = attempts
+    assert attempts[attempt_id]["reserved"] == 300_288_000
+    assert "settled" not in attempts[attempt_id]
+
+    reopened = ProviderUsageStore(pilot_app.usage_path, pilot_container=pilot_app.container)
+    reopened.reauthorize_pilot()
+    monkeypatch.setattr(pilot_app.governor, "synthetic_hosted_pilot", pilot_app.build_proposed(reopened))
+    pilot_app.outcomes.kind = "success"
+    pilot_app.turn_ids.append("ui-turn-1-2")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws, turn_id="ui-turn-1-2")["hosted_attempt_state"] == "denied"
+        assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 1
+        assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == attempts
+
+        assert reopened.settle_pilot_attempt(attempt_id, input_tokens=3, output_tokens=2) == 11_250
+        pilot_app.turn_ids[-1] = "ui-turn-1-3"
+        assert send_turn(ws, turn_id="ui-turn-1-3")["hosted_attempt_state"] == "settled"
+        assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 2
+        assert send_turn(ws, turn_id="ui-turn-1-4")["hosted_attempt_state"] == "denied"

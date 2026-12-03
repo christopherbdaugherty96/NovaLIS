@@ -347,6 +347,7 @@ class ProviderUsageStore:
     def reserve_pilot_attempt(
         self, attempt_id: str, *, model: str, max_output_tokens: int,
         expected_terms: dict[str, int] | None = None,
+        require_settled_attempts: bool = False,
     ) -> None:
         if not attempt_id.strip():
             raise PilotBudgetError("A durable attempt ID is required.")
@@ -368,6 +369,8 @@ class ProviderUsageStore:
             attempts = pilot["attempts"]
             if attempt_id in attempts:
                 raise PilotBudgetError("This pilot attempt ID has already been used.")
+            if require_settled_attempts and any("settled" not in item for item in attempts.values()):
+                raise PilotBudgetError("A previous pilot reservation is unresolved.")
             # Every durable reservation consumes a slot, including an uncertain
             # send or a later zero-cost settlement. Renewing authority never deletes attempts.
             if len(attempts) >= self.MAX_PILOT_ATTEMPTS:

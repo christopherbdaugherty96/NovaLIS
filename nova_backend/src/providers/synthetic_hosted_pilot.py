@@ -185,6 +185,7 @@ class SyntheticHostedPilot:
             self._usage.reserve_pilot_attempt(
                 attempt, model=payload["model"], max_output_tokens=OUTPUT_LIMIT,
                 expected_terms=PROPOSED_TERMS if self._proposed_contract else None,
+                require_settled_attempts=self._proposed_contract,
             )
         except (PilotBudgetError, OSError, MaintenanceActiveError):
             return ActionResult.failure(
