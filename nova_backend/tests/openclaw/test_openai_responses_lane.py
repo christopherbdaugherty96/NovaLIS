@@ -17,6 +17,7 @@ def _install_stores(monkeypatch, tmp_path):
     settings_store = RuntimeSettingsStore(tmp_path / "runtime_settings.json")
     usage_store = ProviderUsageStore(
         tmp_path / "provider_usage.json",
+        pilot_container=tmp_path / "container",
         daily_token_budget=4000,
         warning_ratio=0.8,
     )
@@ -220,7 +221,7 @@ def test_reservation_is_required_before_transport(monkeypatch, tmp_path):
     settings.set_provider_policy(routing_mode="budgeted_fallback", source="test")
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-key")
     lane = OpenAIResponsesLane(network=object())
-    with pytest.raises(OpenAIResponsesLaneError, match="accounting is unavailable"):
+    with pytest.raises(OpenAIResponsesLaneError, match="accounting requires reconciliation"):
         lane.summarize_task_report(
             prompt="Synthetic", system_prompt="", model="gpt-5.4-mini", request_id="unfunded"
         )
@@ -268,6 +269,7 @@ async def test_task_report_attempt_is_scoped_to_run_and_survives_reopen(monkeypa
     assert transport.attempt_ids == [f"openclaw_{first_id}_openai"]
 
     _, reopened_usage = _install_stores(monkeypatch, tmp_path)
+    reopened_usage.reauthorize_pilot()
     runner = _task_report_runner(monkeypatch, tmp_path, transport)
     assert runner._summarize_with_metered_openai(first_id, first["template"], "Synthetic retry") is None
     assert transport.attempt_ids == [f"openclaw_{first_id}_openai"]

@@ -58,7 +58,7 @@ def pilot_app(monkeypatch, tmp_path):
     credentials.save_key("openai", SYNTHETIC_KEY)
     assert os.environ["OPENAI_API_KEY"] == "unrelated-key"
     usage_path = tmp_path / "usage.json"
-    usage = ProviderUsageStore(usage_path)
+    usage = ProviderUsageStore(usage_path, pilot_container=tmp_path / "container")
     usage.initialize_pilot(
         ceiling_nanos=100000, model=MODEL, context_token_bound=500,
         output_token_bound=64, input_nanos_per_token=10, output_nanos_per_token=20,
@@ -234,7 +234,7 @@ def test_capability_rejects_background_and_missing_trusted_binding(pilot_app):
 
 
 def test_synthetic_route_denies_when_pilot_budget_cannot_cover_attempt(pilot_app, monkeypatch, tmp_path):
-    usage = ProviderUsageStore(tmp_path / "insufficient.json")
+    usage = ProviderUsageStore(tmp_path / "insufficient.json", pilot_container=tmp_path / "insufficient-container")
     usage.initialize_pilot(
         ceiling_nanos=1, model=MODEL, context_token_bound=500,
         output_token_bound=64, input_nanos_per_token=10, output_nanos_per_token=20,
@@ -481,3 +481,19 @@ def test_synthetic_hosted_invocation_requires_explicit_foreground_source(pilot_a
         assert getattr(parsed, "capability_id", None) != 62
     assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == {}
     assert pilot_app.dns_calls == pilot_app.sends == []
+
+
+def test_rolled_back_accounting_pair_is_denied_before_transport(pilot_app):
+    checkpoint = pilot_app.usage_path.with_suffix(".pilot-checkpoint.json")
+    old_state = pilot_app.usage_path.read_bytes()
+    old_checkpoint = checkpoint.read_bytes()
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["success"]
+        pilot_app.usage_path.write_bytes(old_state)
+        checkpoint.write_bytes(old_checkpoint)
+        result = send_turn(ws, turn_id="ui-turn-1-2", fixture="cedar_followup")
+    assert result["hosted_attempt_state"] == "denied"
+    assert result["cost_nanos"] == 0
+    assert len(pilot_app.dns_calls) == len(pilot_app.sends) == 1
