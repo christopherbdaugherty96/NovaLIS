@@ -388,8 +388,8 @@
     },
     {
       "path": "nova_backend/src/governor/network_mediator.py",
-      "line": 265,
-      "column": 24,
+      "line": 233,
+      "column": 15,
       "mechanism": "network_client",
       "symbol": "socket.getaddrinfo",
       "status": "governed",

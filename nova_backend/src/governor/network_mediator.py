@@ -228,6 +228,10 @@ class NetworkMediator:
             times.append(now)
             self._request_times[key] = times
 
+    @staticmethod
+    def _resolve_host(host: str):
+        return socket.getaddrinfo(host, None)
+
     def _validate_url(self, url: str) -> None:
         """
         Prevent SSRF and non-HTTP protocols.
@@ -262,7 +266,7 @@ class NetworkMediator:
 
         # DNS rebinding hardening: block domains resolving to private/loopback ranges.
         try:
-            for info in socket.getaddrinfo(host, None):
+            for info in self._resolve_host(host):
                 addr = info[4][0]
                 resolved = ipaddress.ip_address(addr)
                 if resolved.is_private or resolved.is_loopback or resolved.is_link_local:
@@ -585,6 +589,23 @@ class NetworkMediator:
             },
         )
         return result
+
+
+class OfflineNetworkMediator(NetworkMediator):
+    """Exercise real admission and evidence with explicit synthetic I/O adapters."""
+
+    def __init__(self, *, session_factory, resolve_host, **kwargs):
+        if not callable(session_factory) or not callable(resolve_host):
+            raise TypeError("Offline network mediation requires both synthetic I/O adapters.")
+        super().__init__(**kwargs)
+        self._session_factory = session_factory
+        self._offline_resolve_host = resolve_host
+
+    def _new_session(self):
+        return self._session_factory()
+
+    def _resolve_host(self, host: str):
+        return self._offline_resolve_host(host)
 
 
 def _network_transport_error(error: requests.RequestException) -> NetworkTransportError:

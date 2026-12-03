@@ -32,6 +32,7 @@ from src.conversation.news_evidence_integrity import (
     retire_news_evidence_for_unrelated_turn,
 )
 from src.durability.corruption import StateCorruptError
+from src.durability.maintenance import MaintenanceActiveError
 from src.governor.approval_grants import ApprovalCapabilityDisabledError, ApprovalGrantError
 from src.llm.llm_gateway import model_status_snapshot
 from src.openclaw.run_state_machine import run_event_hub
@@ -1696,6 +1697,9 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     await stale_ws.close(code=1001, reason="Older Nova dashboard session replaced.")
                 except Exception:
                     pass
+        pilot = getattr(governor, "synthetic_hosted_pilot", None)
+        if pilot is not None and pilot.profile_allows_pilot():
+            await ws_send(ws, {"type": "synthetic_hosted_ready"})
         while True:
             GovernorMediator.clear_stale_sessions()
             try:
@@ -1764,6 +1768,44 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 # as a prompt and so nothing writes a "successful answer" for it. Truthful
                 # status is shown client-side (ABANDON_STATUS_MESSAGE); no response needed.
                 mark_turn_abandoned(session_state, msg.get("turn_id"))
+                continue
+
+            if msg_type == "synthetic_hosted_chat":
+                turn_id = msg.get("turn_id")
+                if (
+                    not isinstance(turn_id, str)
+                    or not re.fullmatch(r"ui-turn-[0-9]{1,16}-[0-9]{1,10}", turn_id)
+                ):
+                    await ws_send(ws, {"type": "error", "code": "invalid_hosted_turn"})
+                    continue
+                success = False
+                message = "Synthetic hosted turn denied."
+                hosted_attempt_state = "denied"
+                cost_nanos = 0
+                if set(msg) == {"type", "turn_id", "fixture"} and type(msg["fixture"]) is str:
+                    try:
+                        result = await asyncio.to_thread(
+                            GovernorMediator.invoke_synthetic_hosted_turn,
+                            governor,
+                            msg["fixture"],
+                            session_id=session_id,
+                            turn_id=turn_id,
+                            activity_origin=ActivityOrigin.USER_ACTION.value,
+                        )
+                    except MaintenanceActiveError:
+                        message = "Synthetic hosted chat is unavailable during maintenance."
+                    else:
+                        if result is not None:
+                            success = result.success
+                            details = result.structured_data
+                            message = details.get("advisory_text", result.message)
+                            hosted_attempt_state = details.get("hosted_attempt_state", "uncertain")
+                            cost_nanos = details.get("cost_nanos")
+                await ws_send(ws, {
+                    "type": "synthetic_hosted_result", "turn_id": turn_id,
+                    "message": message, "success": success, "cost_nanos": cost_nanos,
+                    "hosted_attempt_state": hosted_attempt_state,
+                })
                 continue
 
             if msg_type == "get_thought":

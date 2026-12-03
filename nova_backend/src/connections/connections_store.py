@@ -116,12 +116,16 @@ class ConnectionsStore:
     SCHEMA_VERSION = "2.0"
 
     def __init__(
-        self, path: str | Path | None = None, *, protector: SecretProtector | None = None
+        self, path: str | Path | None = None, *, protector: SecretProtector | None = None,
+        inject_environment: bool = True,
     ) -> None:
         default_path = runtime_path(__file__, "data", "nova_state", "connections", "provider_keys.json")
         self._path = Path(path) if path else default_path
         self._lock = shared_path_lock(self._path)
         self._protector = protector if protector is not None else WindowsDpapiProtector()
+        if not inject_environment and path is None:
+            raise ValueError("An isolated credential store requires an explicit path.")
+        self._inject_environment = inject_environment
         self._injected: dict[str, str] = {}
         self._startup()
 
@@ -140,7 +144,7 @@ class ConnectionsStore:
                     state = self._decode(raw)
                 for pid, entry in state["providers"].items():
                     key = entry.get("key")
-                    if key:
+                    if key and self._inject_environment:
                         env_var = PROVIDER_REGISTRY[pid]["env_var"]
                         if env_var not in os.environ:
                             os.environ[env_var] = key
@@ -232,10 +236,12 @@ class ConnectionsStore:
 
             env_var = meta["env_var"]
             if key:
-                os.environ[env_var] = key
-                self._injected[env_var] = key
+                if self._inject_environment:
+                    os.environ[env_var] = key
+                    self._injected[env_var] = key
             else:
-                os.environ.pop(env_var, None)
+                if self._inject_environment:
+                    os.environ.pop(env_var, None)
                 self._injected.pop(env_var, None)
 
         return self._provider_snapshot(provider_id, state), generation
@@ -326,7 +332,8 @@ class ConnectionsStore:
             state["updated_at"] = _now()
             self._write_state(state)
 
-            os.environ.pop(meta["env_var"], None)
+            if self._inject_environment:
+                os.environ.pop(meta["env_var"], None)
             self._injected.pop(meta["env_var"], None)
         return self._provider_snapshot(provider_id, state)
 
@@ -349,8 +356,9 @@ class ConnectionsStore:
             state["updated_at"] = _now()
             self._write_state(state)
 
-            for meta in PROVIDER_REGISTRY.values():
-                os.environ.pop(meta["env_var"], None)
+            if self._inject_environment:
+                for meta in PROVIDER_REGISTRY.values():
+                    os.environ.pop(meta["env_var"], None)
             self._injected.clear()
 
         return self.snapshot()
@@ -367,6 +375,10 @@ class ConnectionsStore:
             state = self._read_state()
         entry = (state.get("providers") or {}).get(provider_id, {})
         return entry.get("key") or "", int(entry.get("configuration_generation") or 0)
+
+    @property
+    def injects_environment(self) -> bool:
+        return self._inject_environment
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -429,7 +441,7 @@ class ConnectionsStore:
             return self._decode(self._read_document())
         except (FileNotFoundError, CredentialStorageUnavailable):
             for env_var, key in self._injected.items():
-                if os.environ.get(env_var) == key:
+                if self._inject_environment and os.environ.get(env_var) == key:
                     os.environ.pop(env_var, None)
             self._injected.clear()
             raise CredentialStorageUnavailable() from None
