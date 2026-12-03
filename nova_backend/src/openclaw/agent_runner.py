@@ -30,7 +30,11 @@ from src.openclaw.task_envelope import TaskEnvelope
 from src.openclaw.thinking_loop import ThinkingLoop
 from src.openclaw.tool_registry import get_tool_registry
 from src.personality.conversation_personality_agent import ConversationPersonalityAgent
-from src.providers.openai_responses_lane import OpenAIResponsesLane, OpenAIResponsesLaneError
+from src.providers.openai_responses_lane import (
+    OpenAIHostedAttemptError,
+    OpenAIResponsesLane,
+    OpenAIResponsesLaneError,
+)
 from src.skills.calendar import CalendarSkill
 from src.skills.news import NewsSkill
 from src.tasks.notification_schedule_store import NotificationScheduleStore
@@ -306,13 +310,17 @@ class OpenClawAgentRunner:
                     usage_meta = self._local_usage_meta(prompt=prompt, summary=summarized)
 
             openai_attempted = template_id not in {"morning_brief", "project_snapshot"} and not summarized
+            hosted_usage: dict[str, Any] = {}
             if openai_attempted:
                 openai_result = self._summarize_with_metered_openai(envelope.id, template, prompt)
                 if openai_result:
                     summarized = str(openai_result.get("text") or "").strip()
-                    usage_meta = dict(openai_result.get("usage_meta") or {})
-                    summary_model = str(usage_meta.get("model_label") or "OpenAI").strip() or "OpenAI"
-                    summary_route = "openai_metered"
+                    if summarized:
+                        usage_meta = dict(openai_result.get("usage_meta") or {})
+                        summary_model = str(usage_meta.get("model_label") or "OpenAI").strip() or "OpenAI"
+                        summary_route = "openai_metered"
+                    else:
+                        hosted_usage = dict(openai_result.get("usage_meta") or {})
 
             self._check_cancel(envelope.id)
             raw_summary = summarized or fallback
@@ -323,6 +331,10 @@ class OpenClawAgentRunner:
                     summary=raw_summary,
                     openai_attempted=openai_attempted,
                 )
+            if hosted_usage:
+                fallback_summary = usage_meta["summary"]
+                usage_meta.update(hosted_usage)
+                usage_meta["summary"] = f"{fallback_summary} {hosted_usage['summary']}"
             self._update_run_progress(
                 envelope,
                 status_label="Delivering",
@@ -1006,6 +1018,8 @@ class OpenClawAgentRunner:
                 max_output_tokens=220,
                 task_label=str(template.get("title") or "OpenClaw task report").strip() or "OpenClaw task report",
             )
+        except OpenAIHostedAttemptError as exc:
+            return {"usage_meta": exc.usage_meta}
         except (OpenAIResponsesLaneError, PilotBudgetError, StateCorruptError, MaintenanceActiveError, OSError):
             return None
 

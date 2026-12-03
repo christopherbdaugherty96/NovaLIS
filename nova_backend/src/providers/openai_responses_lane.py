@@ -4,6 +4,8 @@ import os
 from typing import Any
 
 from src.durability.corruption import StateCorruptError
+from src.durability.maintenance import MaintenanceActiveError
+from src.governor.exceptions import DisclosureDeniedError
 from src.governor.network_mediator import NetworkMediator, NetworkMediatorError
 from src.settings.runtime_settings_store import runtime_settings_store
 from src.usage.provider_usage_store import PilotBudgetError, provider_usage_store
@@ -11,6 +13,14 @@ from src.usage.provider_usage_store import PilotBudgetError, provider_usage_stor
 
 class OpenAIResponsesLaneError(RuntimeError):
     """Raised when the narrow OpenAI metered lane cannot complete a request."""
+
+
+class OpenAIHostedAttemptError(OpenAIResponsesLaneError):
+    """The mediator may have sent a metered request that could not be used."""
+
+    def __init__(self, message: str, usage_meta: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.usage_meta = usage_meta
 
 
 class OpenAIResponsesLane:
@@ -142,6 +152,18 @@ class OpenAIResponsesLane:
             "Content-Type": "application/json",
         }
 
+        hosted_usage = {
+            "request_id": request_id,
+            "provider_label": "OpenAI",
+            "metered": True,
+            "local_only": False,
+            "estimated_cost_usd": None,
+            "exact_input_tokens": None,
+            "exact_output_tokens": None,
+            "exact_total_tokens": None,
+            "hosted_attempt_state": "uncertain",
+            "summary": "A hosted request may have reached OpenAI. Cost is unknown for this report.",
+        }
         try:
             response = self._network.request(
                 self.CAPABILITY_ID,
@@ -154,12 +176,14 @@ class OpenAIResponsesLane:
                 follow_redirects=False,
                 request_id=request_id,
             )
-        except NetworkMediatorError as exc:
+        except DisclosureDeniedError as exc:
             raise OpenAIResponsesLaneError(str(exc)) from exc
+        except (NetworkMediatorError, OSError, StateCorruptError, MaintenanceActiveError) as exc:
+            raise OpenAIHostedAttemptError(str(exc), hosted_usage) from exc
 
         data = response.get("data")
         if not isinstance(data, dict):
-            raise OpenAIResponsesLaneError("Provider response is invalid. Reservation remains held.")
+            raise OpenAIHostedAttemptError("Provider response is invalid. Reservation remains held.", hosted_usage)
         try:
             reported = data.get("usage")
             if not isinstance(reported, dict):
@@ -169,28 +193,48 @@ class OpenAIResponsesLane:
                 input_tokens=reported.get("input_tokens"),
                 output_tokens=reported.get("output_tokens"),
             )
-        except PilotBudgetError as exc:
-            raise OpenAIResponsesLaneError(str(exc)) from exc
-        text = self._extract_text(data)
-        usage = self._extract_usage(data)
-        usage["exact_usage_available"] = True
+        except (PilotBudgetError, OSError, StateCorruptError, MaintenanceActiveError) as exc:
+            raise OpenAIHostedAttemptError("Hosted usage could not be reconciled.", hosted_usage) from exc
+
+        usage = {
+            "input_tokens": reported["input_tokens"],
+            "output_tokens": reported["output_tokens"],
+            "total_tokens": reported["input_tokens"] + reported["output_tokens"],
+            "exact_usage_available": True,
+        }
         estimated_cost_usd = actual_nanos / 1_000_000_000
-        usage_snapshot = provider_usage_store.record_reasoning_event(
-            provider="OpenAI metered lane",
-            route=self.ROUTE_LABEL,
-            analysis_profile="openclaw_task_report",
-            prompt_text=prompt,
-            response_text=text,
-            model_label=model,
-            request_id=request_id,
-            exact_usage_available=usage["exact_usage_available"],
+        hosted_usage.update(
             exact_input_tokens=usage["input_tokens"],
             exact_output_tokens=usage["output_tokens"],
             exact_total_tokens=usage["total_tokens"],
             estimated_cost_usd=estimated_cost_usd,
+            hosted_attempt_state="settled",
+            measurement_label="Exact tokens",
+            summary=f"OpenAI usage was recorded. Estimated hosted cost: ${estimated_cost_usd:.9f}.",
         )
+        try:
+            text = self._extract_text(data)
+        except TypeError:
+            text = ""
+        try:
+            usage_snapshot = provider_usage_store.record_reasoning_event(
+                provider="OpenAI metered lane",
+                route=self.ROUTE_LABEL,
+                analysis_profile="openclaw_task_report",
+                prompt_text=prompt,
+                response_text=text,
+                model_label=model,
+                request_id=request_id,
+                exact_usage_available=usage["exact_usage_available"],
+                exact_input_tokens=usage["input_tokens"],
+                exact_output_tokens=usage["output_tokens"],
+                exact_total_tokens=usage["total_tokens"],
+                estimated_cost_usd=estimated_cost_usd,
+            )
+        except (PilotBudgetError, OSError, StateCorruptError, MaintenanceActiveError) as exc:
+            raise OpenAIHostedAttemptError("Hosted usage summary could not be saved.", hosted_usage) from exc
         if not text:
-            raise OpenAIResponsesLaneError("OpenAI returned an empty response.")
+            raise OpenAIHostedAttemptError("OpenAI returned an empty response.", hosted_usage)
         return {
             "text": text,
             "request_id": str(request_id or "").strip(),
@@ -238,21 +282,6 @@ class OpenAIResponsesLane:
                 ]
                 return "\n".join(part for part in parts if part).strip()
         return ""
-
-    @staticmethod
-    def _extract_usage(payload: dict[str, Any]) -> dict[str, Any]:
-        usage = dict(payload.get("usage") or {})
-        input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
-        output_tokens = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
-        total_tokens = int(usage.get("total_tokens") or 0)
-        if total_tokens <= 0 and (input_tokens > 0 or output_tokens > 0):
-            total_tokens = input_tokens + output_tokens
-        return {
-            "input_tokens": max(0, input_tokens),
-            "output_tokens": max(0, output_tokens),
-            "total_tokens": max(0, total_tokens),
-            "exact_usage_available": bool(total_tokens > 0 or input_tokens > 0 or output_tokens > 0),
-        }
 
     @staticmethod
     def _usage_meta(

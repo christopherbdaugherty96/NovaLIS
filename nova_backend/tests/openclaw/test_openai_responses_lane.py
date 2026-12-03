@@ -302,3 +302,60 @@ async def test_task_report_completes_locally_when_accounting_denies(monkeypatch,
     assert result["run_record"]["status"] == "completed"
     assert result["summary_route"] == "deterministic_fallback"
     assert "could not use a hosted summary" in result["usage_meta"]["summary"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["empty", "invalid_text", "missing_usage", "timeout", "disclosure_denied"])
+async def test_task_report_fallback_preserves_hosted_execution_history(monkeypatch, tmp_path, outcome):
+    from src.governor.exceptions import DisclosureDeniedError, NetworkTransportError
+
+    settings, usage = _install_stores(monkeypatch, tmp_path)
+    settings.set_permission("metered_openai_enabled", True, source="test")
+    settings.set_provider_policy(routing_mode="budgeted_fallback", source="test")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-key")
+    _authorize_synthetic_pilot(usage, ceiling=244000)
+    sent = []
+
+    class Transport:
+        def request(self, *args, request_id, **kwargs):
+            if outcome == "disclosure_denied":
+                raise DisclosureDeniedError("Synthetic disclosure denial.")
+            sent.append(request_id)
+            if outcome == "timeout":
+                raise NetworkTransportError("Synthetic timeout.")
+            if outcome == "missing_usage":
+                return {"data": {}}
+            return {
+                "data": {
+                    "output": 12 if outcome == "invalid_text" else [],
+                    "usage": {"input_tokens": 2, "output_tokens": 1},
+                }
+            }
+
+    runner = _task_report_runner(monkeypatch, tmp_path, Transport())
+    result = await runner.run_template("market_watch", triggered_by="test")
+    meta = result["usage_meta"]
+    assert result["run_record"]["status"] == "completed"
+    assert result["summary_route"] == meta["route"] == "deterministic_fallback"
+    assert result["llm_summary_used"] is False
+    store = OpenClawAgentRuntimeStore(tmp_path / "agent_runtime.json")
+    assert store.snapshot()["recent_runs"][0]["usage_meta"] == meta
+    if outcome == "disclosure_denied":
+        assert sent == []
+        assert meta["local_only"] is True
+        assert meta["metered"] is False
+        assert meta["estimated_cost_usd"] == 0
+        return
+
+    assert sent == [meta["request_id"]]
+    assert meta["local_only"] is False
+    assert meta["metered"] is True
+    if outcome in {"empty", "invalid_text"}:
+        assert meta["hosted_attempt_state"] == "settled"
+        assert meta["exact_total_tokens"] == 3
+        assert meta["estimated_cost_usd"] == 0.0000004
+        assert "Estimated hosted cost" in meta["summary"]
+    else:
+        assert meta["hosted_attempt_state"] == "uncertain"
+        assert meta["estimated_cost_usd"] is None
+        assert "Cost is unknown" in meta["summary"]
