@@ -15,6 +15,7 @@ from src.durability.maintenance import (
     ControlLockActiveError,
     authoritative_mutation,
     exclusive_control_lock,
+    maintenance_lock_path,
     mutation_scope,
 )
 from src.utils.persistent_state import runtime_path, shared_path_lock, write_json_atomic
@@ -81,6 +82,7 @@ class ProviderUsageStore:
         *,
         daily_token_budget: int | None = None,
         warning_ratio: float | None = None,
+        pilot_container: Path | None = None,
     ) -> None:
         default_path = (
             runtime_path(__file__, "data", "nova_state", "usage", "provider_usage.json")
@@ -88,6 +90,11 @@ class ProviderUsageStore:
         self._path = Path(path) if path else default_path
         self._lock = shared_path_lock(self._path)
         self._pilot_checkpoint = self._path.with_suffix(".pilot-checkpoint.json")
+        self._pilot_control = (
+            maintenance_lock_path(container_root=pilot_container).parent
+            if path is None or pilot_container is not None else None
+        )
+        self._pilot_authority: tuple[int, str] | None = None
         self._write_lock_path = self._path.with_suffix(".write.lock")
         self._daily_budget = int(daily_token_budget or self.DEFAULT_DAILY_TOKEN_BUDGET)
         self._warning_ratio = float(warning_ratio or self.DEFAULT_WARNING_RATIO)
@@ -115,13 +122,15 @@ class ProviderUsageStore:
         daily_token_budget: int | None = None,
         warning_ratio: float | None = None,
     ) -> dict[str, Any]:
-        with self._write_lock():
+        enrolled = self._pilot_control is not None and (self._pilot_control / "provider-pilot").exists()
+        lock = self._pilot_lock() if enrolled else self._write_lock()
+        with lock as evidence:
             if daily_token_budget is not None:
                 self._daily_budget = max(1, int(daily_token_budget))
             if warning_ratio is not None:
                 ratio = float(warning_ratio)
                 self._warning_ratio = min(0.95, max(0.1, ratio))
-            state = self._read_state()
+            state = self._verified_pilot(evidence)[0] if evidence is not None else self._read_state()
             state["updated_at"] = _utc_now()
             self._write_state(state)
             return self._build_snapshot(state)
@@ -206,6 +215,20 @@ class ProviderUsageStore:
             except ControlLockActiveError:
                 raise PilotBudgetError("Provider usage store is busy.") from None
 
+    @contextmanager
+    def _pilot_lock(self):
+        if self._pilot_control is None:
+            raise PilotBudgetError("Pilot accounting requires a stable control plane.")
+        try:
+            with (
+                mutation_scope(container_root=self._pilot_control.parent),
+                exclusive_control_lock(self._pilot_control / "provider-pilot.lock"),
+                self._write_lock(),
+            ):
+                yield self._pilot_control / "provider-pilot" / "accounting.json"
+        except ControlLockActiveError:
+            raise PilotBudgetError("Pilot accounting is busy.") from None
+
     @authoritative_mutation
     def initialize_pilot(
         self,
@@ -226,9 +249,9 @@ class ProviderUsageStore:
                   input_nanos_per_token, output_nanos_per_token)
         if any(type(value) is not int or value <= 0 for value in values) or not model.strip():
             raise PilotBudgetError("Invalid pilot ceiling or pricing contract.")
-        with self._write_lock():
+        with self._pilot_lock() as evidence:
             state = self._read_pilot_state()
-            if self._pilot_checkpoint.exists() or "pilot" in state:
+            if evidence.parent.exists() or self._pilot_checkpoint.exists() or "pilot" in state:
                 raise PilotBudgetError("Existing pilot accounting cannot be reset.")
             pilot = {
                 "ceiling": ceiling_nanos, "model": model,
@@ -236,7 +259,27 @@ class ProviderUsageStore:
                 "input_price": input_nanos_per_token, "output_price": output_nanos_per_token,
                 "attempts": {}, "blocked": False,
             }
-            self._write_pilot(state, pilot)
+            # The directory also records enrollment if the witness file disappears.
+            # A partial initialization requires reconciliation, never a fresh ceiling.
+            evidence.parent.mkdir()
+            generation = uuid4().hex
+            self._write_pilot(state, pilot, evidence, generation=generation)
+            self._pilot_authority = (os.getpid(), generation)
+
+    @authoritative_mutation
+    def reauthorize_pilot(self) -> None:
+        """Explicitly renew local authority against reconciled, unchanged accounting."""
+        with self._pilot_lock() as evidence:
+            _, pilot, _ = self._verified_pilot(evidence)
+            if pilot["blocked"]:
+                raise PilotBudgetError("Pilot accounting is blocked.")
+            generation = uuid4().hex
+            self._write_pilot_evidence(evidence, pilot, generation)
+            try:
+                evidence.with_name("authorization-revoked.json").unlink(missing_ok=True)
+            except OSError:
+                raise PilotBudgetError("Pilot authorization remains revoked.") from None
+            self._pilot_authority = (os.getpid(), generation)
 
     def _read_pilot_state(self) -> dict[str, Any]:
         try:
@@ -244,32 +287,66 @@ class ProviderUsageStore:
         except (OSError, StateCorruptError):
             raise PilotBudgetError("Pilot accounting is unavailable or out of date.") from None
 
-    def _verified_pilot(self, state: dict[str, Any]) -> dict[str, Any]:
+    def _revoke_pilot_authority(self, evidence: Path) -> None:
+        had_authority = self._pilot_authority is not None
+        self._pilot_authority = None
+        if had_authority or evidence.parent.exists():
+            try:
+                evidence.parent.mkdir(exist_ok=True)
+                _durable_json(evidence.with_name("authorization-revoked.json"), {"revoked": True})
+            except OSError:
+                raise PilotBudgetError("Pilot authorization revocation could not be persisted.") from None
+
+    def _verified_pilot(self, evidence: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
         try:
+            state = self._read_pilot_state()
             pilot = state["pilot"]
             checkpoint = json.loads(self._pilot_checkpoint.read_text(encoding="utf-8"))
-            if checkpoint != {"digest": _pilot_digest(pilot)}:
+            witness = json.loads(evidence.read_text(encoding="utf-8"))
+            generation = witness["authorization_generation"]
+            if (
+                checkpoint != {"digest": _pilot_digest(pilot)}
+                or witness["pilot"] != pilot
+                or not isinstance(generation, str)
+                or not generation
+            ):
                 raise ValueError
-            return pilot
-        except (OSError, KeyError, TypeError, ValueError):
-            raise PilotBudgetError("Pilot accounting is unavailable or out of date.") from None
+            return state, pilot, generation
+        except (PilotBudgetError, OSError, KeyError, TypeError, ValueError):
+            self._revoke_pilot_authority(evidence)
+            raise PilotBudgetError("Pilot accounting requires reconciliation.") from None
 
-    def _write_pilot(self, state: dict[str, Any], pilot: dict[str, Any]) -> None:
-        # An interruption between the two durable replacements creates a
-        # mismatch, which denies admission until the accounting is reconciled.
+    @staticmethod
+    def _write_pilot_evidence(evidence: Path, pilot: dict[str, Any], generation: str) -> None:
         try:
+            _durable_json(evidence, {"pilot": pilot, "authorization_generation": generation})
+        except OSError:
+            raise PilotBudgetError("Stable pilot evidence could not be persisted.") from None
+
+    def _write_pilot(
+        self, state: dict[str, Any], pilot: dict[str, Any], evidence: Path, *, generation: str,
+    ) -> None:
+        # Update the non-restored evidence first. A partial commit leaves a
+        # mismatch and preserves the reservation or settlement for reconciliation.
+        try:
+            self._write_pilot_evidence(evidence, pilot, generation)
             _durable_json(self._pilot_checkpoint, {"digest": _pilot_digest(pilot)})
             _durable_json(self._path, {**state, "pilot": pilot})
-        except OSError:
+        except (OSError, PilotBudgetError):
+            self._revoke_pilot_authority(evidence)
             raise PilotBudgetError("Pilot accounting could not be persisted.") from None
 
     @authoritative_mutation
     def reserve_pilot_attempt(self, attempt_id: str, *, model: str, max_output_tokens: int) -> None:
         if not attempt_id.strip():
             raise PilotBudgetError("A durable attempt ID is required.")
-        with self._write_lock():
-            pilot_state = self._read_pilot_state()
-            pilot = self._verified_pilot(pilot_state)
+        with self._pilot_lock() as evidence:
+            pilot_state, pilot, generation = self._verified_pilot(evidence)
+            if (
+                self._pilot_authority != (os.getpid(), generation)
+                or evidence.with_name("authorization-revoked.json").exists()
+            ):
+                raise PilotBudgetError("Pilot authorization must be renewed.")
             if pilot["blocked"] or model != pilot["model"]:
                 raise PilotBudgetError("Pilot model or accounting is blocked.")
             if type(max_output_tokens) is not int or not 0 < max_output_tokens <= pilot["output_bound"]:
@@ -285,15 +362,14 @@ class ProviderUsageStore:
                 "reserved": reserve, "input_bound": pilot["input_bound"], "output_bound": max_output_tokens,
                 "input_price": pilot["input_price"], "output_price": pilot["output_price"],
             }
-            self._write_pilot(pilot_state, pilot)
+            self._write_pilot(pilot_state, pilot, evidence, generation=generation)
 
     @authoritative_mutation
     def settle_pilot_attempt(self, attempt_id: str, *, input_tokens: int, output_tokens: int) -> int:
         if any(type(value) is not int or value < 0 for value in (input_tokens, output_tokens)):
             raise PilotBudgetError("Provider usage is unavailable or invalid.")
-        with self._write_lock():
-            state = self._read_pilot_state()
-            pilot = self._verified_pilot(state)
+        with self._pilot_lock() as evidence:
+            state, pilot, generation = self._verified_pilot(evidence)
             attempt = pilot["attempts"].get(attempt_id)
             if attempt is None:
                 raise PilotBudgetError("Unknown pilot attempt.")
@@ -310,7 +386,7 @@ class ProviderUsageStore:
                 or output_tokens > attempt["output_bound"]
             )
             pilot["blocked"] = pilot["blocked"] or violated
-            self._write_pilot(state, pilot)
+            self._write_pilot(state, pilot, evidence, generation=generation)
             if violated:
                 raise PilotBudgetError("Provider usage exceeded the reserved cost bound.")
             return cost
