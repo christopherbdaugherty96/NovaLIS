@@ -123,3 +123,41 @@ def test_bound_violation_persistently_blocks_later_admission(tmp_path):
         store.settle_pilot_attempt("first", input_tokens=11, output_tokens=10)
     with pytest.raises(PilotBudgetError, match="blocked"):
         _store(path).reauthorize_pilot()
+
+
+@pytest.mark.parametrize("damage", ["rollback", "missing", "corrupt", "witness_missing", "checkpoint_corrupt"])
+def test_detection_revokes_other_instance_but_late_settlement_survives(tmp_path, damage):
+    path = tmp_path / "usage.json"
+    checkpoint = path.with_suffix(".pilot-checkpoint.json")
+    evidence = tmp_path / "container/control/provider-pilot/accounting.json"
+    store = _open_pilot(path)
+    old = {p: p.read_bytes() for p in (path, checkpoint)}
+    _reserve(store, "in-flight", output=1)
+    current = {p: p.read_bytes() for p in (path, checkpoint, evidence)}
+    if damage == "rollback":
+        for target, content in old.items():
+            target.write_bytes(content)
+    elif damage == "missing":
+        path.unlink()
+    elif damage == "corrupt":
+        path.write_text("{invalid")
+    elif damage == "witness_missing":
+        evidence.unlink()
+    else:
+        checkpoint.write_text("{invalid")
+
+    # Observe through the existing budget preflight, from a separate store
+    # instance with no grant of its own to clear.
+    with pytest.raises(PilotBudgetError, match="reconciliation"):
+        _store(path).configure_budget()
+    for target, content in current.items():
+        target.write_bytes(content)
+    with pytest.raises(PilotBudgetError, match="authorization"):
+        _reserve(store, "blocked", output=1)
+    assert store.settle_pilot_attempt("in-flight", input_tokens=1, output_tokens=1) == 10
+    with pytest.raises(PilotBudgetError, match="authorization"):
+        _reserve(store, "blocked", output=1)
+    store.reauthorize_pilot()
+    with pytest.raises(PilotBudgetError, match="already been used"):
+        _reserve(store, "in-flight", output=1)
+    _reserve(store, "permitted", output=1)

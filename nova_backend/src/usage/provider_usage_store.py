@@ -122,13 +122,15 @@ class ProviderUsageStore:
         daily_token_budget: int | None = None,
         warning_ratio: float | None = None,
     ) -> dict[str, Any]:
-        with self._write_lock():
+        enrolled = self._pilot_control is not None and (self._pilot_control / "provider-pilot").exists()
+        lock = self._pilot_lock() if enrolled else self._write_lock()
+        with lock as evidence:
             if daily_token_budget is not None:
                 self._daily_budget = max(1, int(daily_token_budget))
             if warning_ratio is not None:
                 ratio = float(warning_ratio)
                 self._warning_ratio = min(0.95, max(0.1, ratio))
-            state = self._read_state()
+            state = self._verified_pilot(evidence)[0] if evidence is not None else self._read_state()
             state["updated_at"] = _utc_now()
             self._write_state(state)
             return self._build_snapshot(state)
@@ -268,11 +270,15 @@ class ProviderUsageStore:
     def reauthorize_pilot(self) -> None:
         """Explicitly renew local authority against reconciled, unchanged accounting."""
         with self._pilot_lock() as evidence:
-            pilot, _ = self._verified_pilot(self._read_pilot_state(), evidence)
+            _, pilot, _ = self._verified_pilot(evidence)
             if pilot["blocked"]:
                 raise PilotBudgetError("Pilot accounting is blocked.")
             generation = uuid4().hex
             self._write_pilot_evidence(evidence, pilot, generation)
+            try:
+                evidence.with_name("authorization-revoked.json").unlink(missing_ok=True)
+            except OSError:
+                raise PilotBudgetError("Pilot authorization remains revoked.") from None
             self._pilot_authority = (os.getpid(), generation)
 
     def _read_pilot_state(self) -> dict[str, Any]:
@@ -281,8 +287,19 @@ class ProviderUsageStore:
         except (OSError, StateCorruptError):
             raise PilotBudgetError("Pilot accounting is unavailable or out of date.") from None
 
-    def _verified_pilot(self, state: dict[str, Any], evidence: Path) -> tuple[dict[str, Any], str]:
+    def _revoke_pilot_authority(self, evidence: Path) -> None:
+        had_authority = self._pilot_authority is not None
+        self._pilot_authority = None
+        if had_authority or evidence.parent.exists():
+            try:
+                evidence.parent.mkdir(exist_ok=True)
+                _durable_json(evidence.with_name("authorization-revoked.json"), {"revoked": True})
+            except OSError:
+                raise PilotBudgetError("Pilot authorization revocation could not be persisted.") from None
+
+    def _verified_pilot(self, evidence: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
         try:
+            state = self._read_pilot_state()
             pilot = state["pilot"]
             checkpoint = json.loads(self._pilot_checkpoint.read_text(encoding="utf-8"))
             witness = json.loads(evidence.read_text(encoding="utf-8"))
@@ -294,8 +311,9 @@ class ProviderUsageStore:
                 or not generation
             ):
                 raise ValueError
-            return pilot, generation
-        except (OSError, KeyError, TypeError, ValueError):
+            return state, pilot, generation
+        except (PilotBudgetError, OSError, KeyError, TypeError, ValueError):
+            self._revoke_pilot_authority(evidence)
             raise PilotBudgetError("Pilot accounting requires reconciliation.") from None
 
     @staticmethod
@@ -310,11 +328,12 @@ class ProviderUsageStore:
     ) -> None:
         # Update the non-restored evidence first. A partial commit leaves a
         # mismatch and preserves the reservation or settlement for reconciliation.
-        self._write_pilot_evidence(evidence, pilot, generation)
         try:
+            self._write_pilot_evidence(evidence, pilot, generation)
             _durable_json(self._pilot_checkpoint, {"digest": _pilot_digest(pilot)})
             _durable_json(self._path, {**state, "pilot": pilot})
-        except OSError:
+        except (OSError, PilotBudgetError):
+            self._revoke_pilot_authority(evidence)
             raise PilotBudgetError("Pilot accounting could not be persisted.") from None
 
     @authoritative_mutation
@@ -322,9 +341,11 @@ class ProviderUsageStore:
         if not attempt_id.strip():
             raise PilotBudgetError("A durable attempt ID is required.")
         with self._pilot_lock() as evidence:
-            pilot_state = self._read_pilot_state()
-            pilot, generation = self._verified_pilot(pilot_state, evidence)
-            if self._pilot_authority != (os.getpid(), generation):
+            pilot_state, pilot, generation = self._verified_pilot(evidence)
+            if (
+                self._pilot_authority != (os.getpid(), generation)
+                or evidence.with_name("authorization-revoked.json").exists()
+            ):
                 raise PilotBudgetError("Pilot authorization must be renewed.")
             if pilot["blocked"] or model != pilot["model"]:
                 raise PilotBudgetError("Pilot model or accounting is blocked.")
@@ -348,8 +369,7 @@ class ProviderUsageStore:
         if any(type(value) is not int or value < 0 for value in (input_tokens, output_tokens)):
             raise PilotBudgetError("Provider usage is unavailable or invalid.")
         with self._pilot_lock() as evidence:
-            state = self._read_pilot_state()
-            pilot, generation = self._verified_pilot(state, evidence)
+            state, pilot, generation = self._verified_pilot(evidence)
             attempt = pilot["attempts"].get(attempt_id)
             if attempt is None:
                 raise PilotBudgetError("Unknown pilot attempt.")

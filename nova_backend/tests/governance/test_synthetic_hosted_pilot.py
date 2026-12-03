@@ -491,9 +491,22 @@ def test_rolled_back_accounting_pair_is_denied_before_transport(pilot_app):
     with pilot_app.client.websocket_connect("/ws") as ws:
         receive_type(ws, "synthetic_hosted_ready")
         assert send_turn(ws)["success"]
+        latest_state = pilot_app.usage_path.read_bytes()
+        latest_checkpoint = checkpoint.read_bytes()
         pilot_app.usage_path.write_bytes(old_state)
         checkpoint.write_bytes(old_checkpoint)
         result = send_turn(ws, turn_id="ui-turn-1-2", fixture="cedar_followup")
-    assert result["hosted_attempt_state"] == "denied"
-    assert result["cost_nanos"] == 0
-    assert len(pilot_app.dns_calls) == len(pilot_app.sends) == 1
+        assert result["hosted_attempt_state"] == "denied"
+        assert result["cost_nanos"] == 0
+
+        pilot_app.usage_path.write_bytes(latest_state)
+        checkpoint.write_bytes(latest_checkpoint)
+        pilot_app.turn_ids.append("ui-turn-1-3")
+        still_denied = send_turn(ws, turn_id="ui-turn-1-3", fixture="cedar_followup")
+        assert still_denied["hosted_attempt_state"] == "denied"
+        assert len(pilot_app.dns_calls) == len(pilot_app.sends) == 1
+
+        pilot_app.usage.reauthorize_pilot()
+        pilot_app.turn_ids[-1] = "ui-turn-1-4"
+        assert send_turn(ws, turn_id="ui-turn-1-4", fixture="cedar_followup")["success"]
+        assert len(pilot_app.dns_calls) == len(pilot_app.sends) == 2
