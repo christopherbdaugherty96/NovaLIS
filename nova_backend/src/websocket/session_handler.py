@@ -1785,21 +1785,22 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 if set(msg) == {"type", "turn_id", "fixture"} and type(msg["fixture"]) is str:
                     try:
                         result = await asyncio.to_thread(
-                            governor.handle_governed_invocation,
-                            62,
-                            {"operation": "synthetic_hosted_chat", "fixture": msg["fixture"]},
+                            GovernorMediator.invoke_synthetic_hosted_turn,
+                            governor,
+                            msg["fixture"],
                             session_id=session_id,
-                            hosted_turn_id=turn_id,
+                            turn_id=turn_id,
                             activity_origin=ActivityOrigin.USER_ACTION.value,
                         )
                     except MaintenanceActiveError:
                         message = "Synthetic hosted chat is unavailable during maintenance."
                     else:
-                        success = result.success
-                        details = result.structured_data
-                        message = details.get("advisory_text", result.message)
-                        hosted_attempt_state = details.get("hosted_attempt_state", "uncertain")
-                        cost_nanos = details.get("cost_nanos")
+                        if result is not None:
+                            success = result.success
+                            details = result.structured_data
+                            message = details.get("advisory_text", result.message)
+                            hosted_attempt_state = details.get("hosted_attempt_state", "uncertain")
+                            cost_nanos = details.get("cost_nanos")
                 await ws_send(ws, {
                     "type": "synthetic_hosted_result", "turn_id": turn_id,
                     "message": message, "success": success, "cost_nanos": cost_nanos,

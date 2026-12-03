@@ -9,7 +9,11 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
-from typing import Any, Dict, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, Optional, Union
+
+if TYPE_CHECKING:
+    from src.actions.action_result import ActionResult
+    from src.governor.governor import Governor
 
 PENDING_CLARIFICATION_TTL_SECONDS = 60.0
 MAX_PENDING_CLARIFICATIONS = 10_000
@@ -1116,6 +1120,40 @@ class GovernorMediator:
         if not text or not text.strip():
             return "I'm not sure right now."
         return text.strip()
+
+    @staticmethod
+    def invoke_synthetic_hosted_turn(
+        governor: Governor,
+        fixture: str,
+        *,
+        session_id: str,
+        turn_id: str,
+        activity_origin: str,
+    ) -> ActionResult | None:
+        """Admit only the explicit dashboard operation with server-bound provenance."""
+        from src.providers.synthetic_hosted_pilot import FIXTURES
+
+        pilot = governor.synthetic_hosted_pilot
+        if (
+            pilot is None
+            or not pilot.profile_allows_pilot()
+            or not session_id.strip()
+            or not re.fullmatch(r"ui-turn-[0-9]{1,16}-[0-9]{1,10}", turn_id)
+            or activity_origin != "user_action"
+            or type(fixture) is not str
+            or fixture not in FIXTURES
+            or not governor.registry.is_enabled(62)
+        ):
+            return None
+
+        invocation = Invocation(62, {"operation": "synthetic_hosted_chat", "fixture": fixture})
+        return governor.handle_governed_invocation(
+            invocation.capability_id,
+            invocation.params,
+            session_id=session_id,
+            hosted_turn_id=turn_id,
+            activity_origin=activity_origin,
+        )
 
     @staticmethod
     def parse_governed_invocation(

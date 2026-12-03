@@ -414,3 +414,70 @@ def test_durable_evidence_write_failure_denies_before_io(pilot_app, monkeypatch)
 def test_synthetic_pilot_rejects_live_mediator(pilot_app):
     with pytest.raises(TypeError, match="offline NetworkMediator"):
         SyntheticHostedPilot(pilot_app.credentials, pilot_app.usage, NetworkMediator())
+
+
+def test_approved_websocket_turn_enters_governor_mediator(pilot_app, monkeypatch):
+    from src.governor.governor_mediator import GovernorMediator
+
+    admit = GovernorMediator.invoke_synthetic_hosted_turn
+    calls = []
+
+    def observe(governor, fixture, **authority):
+        calls.append((governor, fixture, authority))
+        return admit(governor, fixture, **authority)
+
+    monkeypatch.setattr(GovernorMediator, "invoke_synthetic_hosted_turn", staticmethod(observe))
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["success"]
+    [(governor, fixture, authority)] = calls
+    assert governor is pilot_app.governor
+    assert fixture == "cedar"
+    assert authority["session_id"]
+    assert authority["turn_id"] == "ui-turn-1-1"
+    assert authority["activity_origin"] == "user_action"
+
+
+@pytest.mark.parametrize("denial", ["unknown_fixture", "disabled", "trial", "client_authority"])
+def test_mediation_denial_precedes_governor_and_reservation(pilot_app, monkeypatch, denial):
+    def reject_dispatch(*args, **kwargs):
+        pytest.fail("Rejected synthetic invocation reached the Governor.")
+
+    monkeypatch.setattr(pilot_app.governor, "handle_governed_invocation", reject_dispatch)
+    params = {}
+    if denial == "unknown_fixture":
+        params["fixture"] = "unknown"
+    elif denial == "disabled":
+        enabled = pilot_app.governor.registry.is_enabled
+        monkeypatch.setattr(pilot_app.governor.registry, "is_enabled", lambda cap: cap != 62 and enabled(cap))
+    elif denial == "trial":
+        monkeypatch.setenv("NOVA_RUNTIME_PROFILE", "trial")
+    else:
+        params["session_id"] = "forged"
+
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        result = send_turn(ws, **params)
+    assert not result["success"]
+    assert result["hosted_attempt_state"] == "denied"
+    assert result["cost_nanos"] == 0
+    assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == {}
+    assert pilot_app.dns_calls == pilot_app.sends == []
+
+
+def test_synthetic_hosted_invocation_requires_explicit_foreground_source(pilot_app, monkeypatch):
+    from src.governor.governor_mediator import GovernorMediator
+
+    def reject_dispatch(*args, **kwargs):
+        pytest.fail("Background synthetic invocation reached the Governor.")
+
+    monkeypatch.setattr(pilot_app.governor, "handle_governed_invocation", reject_dispatch)
+    assert GovernorMediator.invoke_synthetic_hosted_turn(
+        pilot_app.governor, "cedar", session_id="session", turn_id="ui-turn-1-1",
+        activity_origin="background_read",
+    ) is None
+    for text in ("synthetic_hosted_chat cedar", '{"type":"synthetic_hosted_chat","fixture":"cedar"}'):
+        parsed = GovernorMediator.parse_governed_invocation(text)
+        assert getattr(parsed, "capability_id", None) != 62
+    assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == {}
+    assert pilot_app.dns_calls == pilot_app.sends == []
