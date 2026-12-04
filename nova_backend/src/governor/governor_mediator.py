@@ -1169,6 +1169,11 @@ class GovernorMediator:
         )
 
     @staticmethod
+    def is_explicit_memory_topic_recall(text: str) -> bool:
+        normalized = _normalize_spoken_request((text or "").strip().rstrip(".?!"))
+        return bool(MEMORY_TOPIC_RE.fullmatch(normalized) or MEMORY_TOPIC_FOLLOWUP_RE.fullmatch(normalized))
+
+    @staticmethod
     def parse_governed_invocation(
         text: str,
         session_id: Optional[str] = None,

@@ -1159,3 +1159,50 @@ def test_memory_cancellation_acknowledges_the_dashboard_turn(monkeypatch):
         ("chat_done", "ui-turn-100-2"),
     ]
     assert "canceled the memory lookup" in frames[2]["message"]
+
+
+def test_memory_clarification_owns_its_turn_after_calendar_and_reminders(monkeypatch):
+    async def calendar(_governor, command, _session_id, **kwargs):
+        assert command.startswith("calendar")
+        return None, ActionResult.ok(
+            "Nothing on your calendar today.",
+            data={"widget": {"type": "calendar", "connected": True, "events": [], "scope": "today"}},
+        )
+
+    monkeypatch.setattr(brain_server, "invoke_governed_text_command", calendar)
+    prompts = [
+        "calendar",
+        "And the day after that?",
+        "What do you remember about me?",
+        "What did I tell you about my insurance studies?",
+        "Show my reminders",
+        "What else did I tell you about that?",
+        "my current stock portfolio?",
+        "Show my reminders",
+        "What else did I tell you about that?",
+        "never mind",
+    ]
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": text, "turn_id": f"ui-turn-100-{i}"}
+        for i, text in enumerate(prompts, 1)
+    ])
+    with (
+        patch("src.skills.general_chat.generate_chat") as model,
+        patch("src.governor.network_mediator.NetworkMediator.request") as network,
+    ):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+
+    def answer(i):
+        frames = [
+            frame for frame in ws.sent_messages
+            if frame.get("turn_id") == f"ui-turn-100-{i}" and frame["type"] in {"chat", "chat_done"}
+        ]
+        assert [frame["type"] for frame in frames] == ["chat", "chat_done"]
+        return frames[0]["message"]
+
+    assert "What topic should I look for" in answer(6)
+    assert "governed memory match" in answer(7) or "Memory Search Matches" in answer(7)
+    assert "What topic should I look for" in answer(9)
+    assert "canceled the memory lookup" in answer(10)
+    model.assert_not_called()
+    network.assert_not_called()

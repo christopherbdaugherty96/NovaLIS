@@ -5691,9 +5691,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 governed_parse_text,
                 project_context_active=bool(session_state.get("project_context_active")),
             )
+            explicit_memory_recall = memory_topic_reply or GovernorMediator.is_explicit_memory_topic_recall(
+                governed_parse_text
+            )
             inv_result = (
                 None
-                if not memory_topic_reply and (grounded_brief_followup or conversational_status_followup)
+                if not explicit_memory_recall and (grounded_brief_followup or conversational_status_followup)
                 else GovernorMediator.parse_governed_invocation(
                     governed_parse_text,
                     session_id=session_id,
