@@ -64,7 +64,7 @@ def test_websocket_disconnect_clears_governor_mediator_session(monkeypatch):
 def test_open_file_folder_requires_confirmation_before_dispatch(monkeypatch):
     calls: list[tuple[int, dict]] = []
 
-    def _fake_parse(text: str, session_id: str | None = None):
+    def _fake_parse(text: str, session_id: str | None = None, *, memory_recall_topic: str = ""):
         if "open documents" in text.strip().lower():
             return Invocation(capability_id=22, params={"target": "documents"})
         return None
@@ -107,7 +107,7 @@ def test_open_file_folder_requires_confirmation_before_dispatch(monkeypatch):
 def test_pending_file_folder_confirmation_yes_bypasses_normal_gates(monkeypatch):
     calls: list[tuple[int, dict]] = []
 
-    def _fake_parse(text: str, session_id: str | None = None):
+    def _fake_parse(text: str, session_id: str | None = None, *, memory_recall_topic: str = ""):
         if "open documents" in text.strip().lower():
             return Invocation(capability_id=22, params={"target": "documents"})
         return None

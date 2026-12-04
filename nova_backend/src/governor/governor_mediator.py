@@ -1099,6 +1099,7 @@ class Invocation:
 class Clarification:
     capability_id: int
     message: str
+    expects_memory_topic: bool = False
 
 
 def _is_trial_enabled_local_route(
@@ -1220,6 +1221,12 @@ class GovernorMediator:
                 return _cap16_invocation_or_trial_unavailable({"query": t})
             return None
 
+        # Memory search must be checked before SEARCH_RE — "look up my notes on X" matches
+        # both SEARCH_RE ("look up ...") and MEMORY_SEARCH_RE.  Memory intent is specific.
+        mem_search_early = MEMORY_SEARCH_RE.match(t)
+        if mem_search_early:
+            return _invocation_if_enabled(61, {"action": "search", "query": mem_search_early.group("query").strip()})
+
         # Explicit saved-memory recall is local even when the topic sounds time-sensitive.
         memory_topic_match = MEMORY_TOPIC_RE.fullmatch(t)
         if MEMORY_TOPIC_FOLLOWUP_RE.fullmatch(t):
@@ -1232,7 +1239,11 @@ class GovernorMediator:
             memory_topic = None
         if memory_topic is not None:
             if not memory_topic:
-                return Clarification(capability_id=61, message="What topic should I look for in your saved memories?")
+                return Clarification(
+                    capability_id=61,
+                    message="What topic should I look for in your saved memories?",
+                    expects_memory_topic=True,
+                )
             return _invocation_if_enabled(61, {"action": "search", "query": memory_topic})
 
         if WEATHER_RE.match(t):
@@ -1418,12 +1429,6 @@ class GovernorMediator:
             return _cap16_invocation_or_trial_unavailable({"query": t.strip()})
         if _looks_like_evidence_sensitive_health_query(t):
             return _cap16_invocation_or_trial_unavailable({"query": t.strip()})
-
-        # Memory search must be checked before SEARCH_RE — "look up my notes on X" matches
-        # both SEARCH_RE ("look up ...") and MEMORY_SEARCH_RE.  Memory intent is specific.
-        mem_search_early = MEMORY_SEARCH_RE.match(t)
-        if mem_search_early:
-            return _invocation_if_enabled(61, {"action": "search", "query": mem_search_early.group("query").strip()})
 
         m = SEARCH_RE.match(t)
         if m:
@@ -1911,8 +1916,6 @@ class GovernorMediator:
 
         if MEMORY_RECENT_RE.match(t):
             return _invocation_if_enabled(61, {"action": "recent"})
-
-        # MEMORY_SEARCH_RE check removed: unreachable — early pre-check at L1014 returns first.
 
         if MEMORY_RECALL_FRIENDLY_RE.match(t):
             return _invocation_if_enabled(61, {"action": "overview"})

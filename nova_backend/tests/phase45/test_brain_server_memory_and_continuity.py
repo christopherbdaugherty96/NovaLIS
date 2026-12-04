@@ -1082,3 +1082,54 @@ def test_explicit_recall_with_research_terms_dispatches_only_to_governed_memory(
     )
     assert GovernorMediator.parse_governed_invocation("look up today's stock market news").capability_id == 16
     assert GovernorMediator.parse_governed_invocation("research AI regulation trends").capability_id == 48
+
+
+def test_memory_topic_clarification_is_single_turn_and_session_scoped(monkeypatch):
+    calls = []
+
+    async def invoke(_governor, capability_id, params, **authority):
+        calls.append((capability_id, params.get("action"), params.get("query")))
+        return ActionResult.ok("Isolated result.", data={}, request_id="clarification")
+
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+
+    def run(*messages):
+        ws = _ScriptedWebSocket([
+            {"type": "chat", "text": message} if isinstance(message, str) else message
+            for message in messages
+        ])
+        asyncio.run(brain_server.websocket_endpoint(ws))
+        return _chat_messages(ws)
+
+    prompt = "What else did I tell you about that?"
+    with patch("src.governor.network_mediator.NetworkMediator.request") as network:
+        answers = run(
+            prompt,
+            {"type": "chat", "text": "list memories", "silent_widget_refresh": True},
+            "my current stock portfolio?",
+            "memory overview",
+            prompt,
+            "never mind",
+            prompt,
+            "What is on my calendar?",
+            prompt,
+            {"type": "cancel"},
+            prompt,
+        )
+        run("calendar")
+        network.assert_not_called()
+
+    assert calls == [
+        (61, "list", None),
+        (61, "search", "my current stock portfolio"),
+        (61, "overview", None),
+        (57, None, None),
+        (57, None, None),
+    ]
+    assert any("canceled the memory lookup" in answer for answer in answers)
+    assert sum("What topic should I look for" in answer for answer in answers) == 5

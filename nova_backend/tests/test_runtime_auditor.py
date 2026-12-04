@@ -81,7 +81,7 @@ def test_calendar_detector_matches_live_runtime_path(monkeypatch):
     monkeypatch.setattr(
         ra.GovernorMediator,
         "parse_governed_invocation",
-        lambda text, session_id=None: Invocation(capability_id=57, params={}) if text == "calendar" else None,
+        lambda text, session_id=None, **kwargs: Invocation(capability_id=57, params={}) if text == "calendar" else None,
     )
 
     assert ra._calendar_integration_present() is True
