@@ -1133,3 +1133,29 @@ def test_memory_topic_clarification_is_single_turn_and_session_scoped(monkeypatc
     ]
     assert any("canceled the memory lookup" in answer for answer in answers)
     assert sum("What topic should I look for" in answer for answer in answers) == 5
+
+
+def test_memory_cancellation_acknowledges_the_dashboard_turn(monkeypatch):
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "turn_id": "ui-turn-100-1", "text": "What else did I tell you about that?"},
+        {"type": "chat", "turn_id": "ui-turn-100-2", "text": "never mind"},
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+
+    prompt_index = next(
+        i for i, msg in enumerate(ws.sent_messages)
+        if "What topic should I look for" in msg.get("message", "")
+    )
+    frames = [msg for msg in ws.sent_messages[prompt_index:] if msg.get("type") in {"chat", "chat_done"}]
+    assert [(frame["type"], frame["turn_id"]) for frame in frames] == [
+        ("chat", "ui-turn-100-1"),
+        ("chat_done", "ui-turn-100-1"),
+        ("chat", "ui-turn-100-2"),
+        ("chat_done", "ui-turn-100-2"),
+    ]
+    assert "canceled the memory lookup" in frames[2]["message"]

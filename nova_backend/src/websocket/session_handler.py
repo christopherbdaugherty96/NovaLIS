@@ -1829,6 +1829,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 and not is_project_context_continuation(raw_text)
             ):
                 session_state["project_context_active"] = False
+            incoming_turn_id = str(msg.get("turn_id") or msg.get("request_id") or "").strip()
+            if not incoming_turn_id:
+                incoming_turn_id = f"ws-turn-{uuid.uuid4().hex}"
+            if callable(set_current_ws_turn_id):
+                set_current_ws_turn_id(incoming_turn_id)
+
             memory_recall_topic = ""
             memory_topic_reply = ""
             if not silent_widget_refresh:
@@ -1857,12 +1863,6 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 silent_widget_refresh=silent_widget_refresh,
                 command_text=raw_text,
             )
-
-            incoming_turn_id = str(msg.get("turn_id") or msg.get("request_id") or "").strip()
-            if not incoming_turn_id:
-                incoming_turn_id = f"ws-turn-{uuid.uuid4().hex}"
-            if callable(set_current_ws_turn_id):
-                set_current_ws_turn_id(incoming_turn_id)
 
             from src.conversation.personal_operations_followup import (
                 answer_personal_operations_followup,
