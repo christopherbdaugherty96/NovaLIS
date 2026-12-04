@@ -1206,3 +1206,42 @@ def test_memory_clarification_owns_its_turn_after_calendar_and_reminders(monkeyp
     assert "canceled the memory lookup" in answer(10)
     model.assert_not_called()
     network.assert_not_called()
+
+
+def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
+    async def calendar(_governor, command, _session_id, **kwargs):
+        assert command == "calendar"
+        return None, ActionResult.ok(
+            "Nothing on your calendar today.",
+            data={"widget": {"type": "calendar", "connected": True, "source_label": "example.ics"}},
+        )
+
+    async def memory(_governor, capability, params, **kwargs):
+        assert capability == 61
+        if params["action"] == "show":
+            data = {"memory_item": {"id": "MEM-EXAMPLE", "source": "explicit_user_save"}}
+        else:
+            data = {"memory_items": []}
+        return ActionResult.ok("Saved memory result.", data=data)
+
+    monkeypatch.setattr(brain_server, "invoke_governed_text_command", calendar)
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", memory)
+    source = "Where did that information come from?"
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "calendar"},
+        {"type": "chat", "text": "What did I tell you about my insurance studies?"},
+        {"type": "chat", "text": "calendar", "silent_widget_refresh": True},
+        {"type": "chat", "text": source},
+        {"type": "chat", "text": "memory show MEM-EXAMPLE"},
+        {"type": "chat", "text": "What is the source for that memory?"},
+        {"type": "chat", "text": "calendar"},
+        {"type": "chat", "text": source},
+        {"type": "chat", "text": "Show my reminders"},
+        {"type": "chat", "text": source},
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    answers = _chat_messages(ws)
+    assert any("no matching record" in answer for answer in answers)
+    assert any("Saved memory records: MEM-EXAMPLE (explicit_user_save)" in answer for answer in answers)
+    assert any("Calendar source: example.ics" in answer for answer in answers)
+    assert "Which answer or saved memory record" in answers[-1]

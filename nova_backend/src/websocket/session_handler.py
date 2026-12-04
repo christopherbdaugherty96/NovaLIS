@@ -410,6 +410,29 @@ def _normalized_memory_reference(value: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).split())
 
 
+_ANSWER_SOURCE_QUESTION_RE = re.compile(
+    r"^(?:where (?:did|does) (?:that|this|it)(?: (?:information|answer|result))? come from|"
+    r"what (?:is|was) the (?:source|evidence)(?: for (?:that|this|it|"
+    r"(?:that|this|the) (?:answer|result|information|memory|calendar)|MEM-[A-Za-z0-9_-]+))?)$",
+    re.IGNORECASE,
+)
+
+
+def _memory_answer_source(payload: dict[str, Any], action: str) -> str:
+    item = payload.get("memory_item")
+    items = [item] if isinstance(item, dict) else payload.get("memory_items")
+    if isinstance(items, list):
+        if not items and action == "search":
+            return "I searched saved memory and found no matching record. There is no record to cite."
+        records = [
+            f"{row['id']} ({row.get('source') or 'origin not recorded'})"
+            for row in items if isinstance(row, dict) and row.get("id")
+        ]
+        if records:
+            return "Saved memory records: " + ", ".join(records)
+    return "This answer comes from Nova's saved memory store. No individual record was cited."
+
+
 def _natural_memory_subject_matches(subject: str, last_memory_item: dict[str, Any] | None) -> bool:
     subject_key = _normalized_memory_reference(subject)
     if not subject_key:
@@ -1863,6 +1886,29 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 silent_widget_refresh=silent_widget_refresh,
                 command_text=raw_text,
             )
+
+            if not silent_widget_refresh:
+                previous_source = session_state.pop("foreground_answer_source", None)
+                source_question = re.sub(r"\s+", " ", raw_text).rstrip(".?!")
+                if _ANSWER_SOURCE_QUESTION_RE.fullmatch(source_question):
+                    named_record = re.search(r"\bMEM-[A-Za-z0-9_-]+\b", source_question, re.IGNORECASE)
+                    if named_record:
+                        # Resolve explicit IDs through the existing governed read.
+                        memory_topic_reply = f"memory show {named_record.group(0)}"
+                    else:
+                        requested_domain = next(
+                            (domain for domain in ("memory", "calendar") if re.search(
+                                rf"\b{domain}\b", source_question, re.IGNORECASE
+                            )),
+                            None,
+                        )
+                        if previous_source and (requested_domain is None or requested_domain == previous_source[0]):
+                            session_state["foreground_answer_source"] = previous_source
+                            provenance = previous_source[1]
+                        else:
+                            provenance = "Which answer or saved memory record would you like the source for?"
+                        await _complete_immediate_turn(provenance, remember_response=False)
+                        continue
 
             from src.conversation.personal_operations_followup import (
                 answer_personal_operations_followup,
@@ -4328,6 +4374,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     message = _structure_long_message(calendar_result.message)
                     if not silent_widget_refresh:
                         session_state["last_response"] = message
+                        source = calendar_widget.get("source_label") or "the configured local calendar"
+                        session_state["foreground_answer_source"] = ("calendar", f"Calendar source: {source}.")
                         await send_chat_message(ws, message, tone_domain="daily")
                     if isinstance(calendar_widget, dict) and calendar_widget.get("type") == "calendar":
                         store_brief_widget(session_state, "calendar", calendar_widget, set_focus=not silent_widget_refresh)
@@ -6239,6 +6287,10 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         {"label": "Summarize headlines", "command": "summarize all headlines"},
                     ]
                 if capability_id == 61 and action_result.success and isinstance(action_payload, dict):
+                    if not silent_widget_refresh and params.get("action") in {"search", "show", "list", "recent", "overview"}:
+                        session_state["foreground_answer_source"] = (
+                            "memory", _memory_answer_source(action_payload, str(params["action"]))
+                        )
                     if params.get("action") == "search" and not silent_widget_refresh:
                         session_state["memory_recall_topic"] = str(params.get("query") or "")
                     memory_item = action_payload.get("memory_item")
