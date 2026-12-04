@@ -1297,3 +1297,19 @@ def test_memory_overview_source_cites_displayed_records(monkeypatch, tmp_path, s
     else:
         assert "no saved records to cite" in source_reply
         assert "MEM-" not in source_reply
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Do I have any reminders I should handle?", "active"),
+    ("Are there any reminders I need to take care of?", "active"),
+    ("Do I have any upcoming reminders?", "upcoming"),
+    ("Are there any reminders due right now?", "due"),
+    ("Show my overdue reminders", "overdue"),
+    ("List my completed reminders", "completed"),
+    ("Delete my completed reminders", None),
+    ("What should I do about my reminders?", None),
+])
+def test_read_only_reminder_intent(question, expected):
+    from src.websocket.intent_patterns import reminder_read_scope
+
+    assert reminder_read_scope(question) == expected
