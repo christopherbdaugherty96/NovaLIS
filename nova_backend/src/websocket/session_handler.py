@@ -421,6 +421,13 @@ _ANSWER_SOURCE_QUESTION_RE = re.compile(
 def _memory_answer_source(payload: dict[str, Any], action: str) -> str:
     item = payload.get("memory_item")
     items = [item] if isinstance(item, dict) else payload.get("memory_items")
+    overview = payload.get("memory_overview")
+    if action == "overview" and isinstance(overview, dict):
+        recent_items = overview.get("recent_items")
+        # Cite only the records displayed by the overview reply.
+        items = recent_items[:5] if isinstance(recent_items, list) else []
+        if not items and overview.get("total_count") == 0:
+            return "I checked Nova's saved memory store. It has no saved records to cite."
     if isinstance(items, list):
         if not items and action == "search":
             return "I searched saved memory and found no matching record. There is no record to cite."

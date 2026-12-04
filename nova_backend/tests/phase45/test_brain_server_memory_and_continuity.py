@@ -1245,3 +1245,46 @@ def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
     assert any("Saved memory records: MEM-EXAMPLE (explicit_user_save)" in answer for answer in answers)
     assert any("Calendar source: example.ics" in answer for answer in answers)
     assert "Which answer or saved memory record" in answers[-1]
+
+
+@pytest.mark.parametrize("saved_count", [0, 2])
+def test_memory_overview_source_cites_displayed_records(monkeypatch, tmp_path, saved_count):
+    from types import SimpleNamespace
+
+    from src.executors.memory_governance_executor import MemoryGovernanceExecutor
+    from src.memory.governed_memory_store import GovernedMemoryStore
+    from src.memory.memory_skill import MemorySkill
+
+    store = GovernedMemoryStore(tmp_path / "memory.json")
+    skill = MemorySkill(store=store)
+    for material in ("marine biology", "ceramics")[:saved_count]:
+        result = asyncio.run(skill.handle(f"remember that I am studying {material}"))
+        assert result.success
+    executor = MemoryGovernanceExecutor(store=store)
+    records = store.summarize_overview()["recent_items"]
+    assert len(records) == saved_count
+
+    async def invoke(_governor, capability_id, params, **authority):
+        assert capability_id == 61
+        assert params["action"] == "overview"
+        return executor.execute(SimpleNamespace(params=params, request_id="overview-source"))
+
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "What do you remember about me?", "turn_id": "ui-turn-100-1"},
+        {"type": "chat", "text": "Where did that information come from?", "turn_id": "ui-turn-100-2"},
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    replies = {
+        frame["turn_id"]: frame["message"] for frame in ws.sent_messages
+        if frame.get("type") == "chat" and frame.get("turn_id")
+    }
+    assert "Governed Memory Overview" in replies["ui-turn-100-1"]
+    source_reply = replies["ui-turn-100-2"]
+    if records:
+        for record in records:
+            assert record["id"] in replies["ui-turn-100-1"]
+            assert f"{record['id']} ({record['source']})" in source_reply
+    else:
+        assert "no saved records to cite" in source_reply
+        assert "MEM-" not in source_reply
