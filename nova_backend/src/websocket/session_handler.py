@@ -1767,6 +1767,7 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 # turn_id). Record the abandonment so this control message is never treated
                 # as a prompt and so nothing writes a "successful answer" for it. Truthful
                 # status is shown client-side (ABANDON_STATUS_MESSAGE); no response needed.
+                session_state.pop("pending_memory_topic", None)
                 mark_turn_abandoned(session_state, msg.get("turn_id"))
                 continue
 
@@ -1828,19 +1829,40 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 and not is_project_context_continuation(raw_text)
             ):
                 session_state["project_context_active"] = False
-            if not silent_widget_refresh:
-                session_state["user_message_seq"] += 1
-                retire_unrelated_news_focus(raw_text, session_state)
-            current_activity_origin = activity_origin_for_request(
-                silent_widget_refresh=silent_widget_refresh,
-                command_text=raw_text,
-            )
-
             incoming_turn_id = str(msg.get("turn_id") or msg.get("request_id") or "").strip()
             if not incoming_turn_id:
                 incoming_turn_id = f"ws-turn-{uuid.uuid4().hex}"
             if callable(set_current_ws_turn_id):
                 set_current_ws_turn_id(incoming_turn_id)
+
+            memory_recall_topic = ""
+            memory_topic_reply = ""
+            if not silent_widget_refresh:
+                memory_recall_topic = session_state.pop("memory_recall_topic", "")
+                session_state["user_message_seq"] += 1
+                retire_unrelated_news_focus(raw_text, session_state)
+                if session_state.pop("pending_memory_topic", False):
+                    topic = raw_text.rstrip(".!?").strip()
+                    if topic.casefold() in {"cancel", "never mind", "nevermind", "no thanks", "stop"}:
+                        await _complete_immediate_turn("Okay, I canceled the memory lookup.", remember_response=False)
+                        continue
+                    # Accept a short topic fragment. Explicit questions and commands start a new turn.
+                    if (
+                        0 < len(topic) <= 200
+                        and not re.search(r"[?\r\n]", topic)
+                        and not re.match(
+                            r"^(?:what|when|where|who|why|how|can|could|would|is|are|do|does|"
+                            r"show|open|search|look up|find|research|tell|set|add|delete|forget|"
+                            r"remember|save|list|edit|update|send|draft|schedule|remind)\b",
+                            topic,
+                            re.IGNORECASE,
+                        )
+                    ):
+                        memory_topic_reply = f"memory search {topic}"
+            current_activity_origin = activity_origin_for_request(
+                silent_widget_refresh=silent_widget_refresh,
+                command_text=raw_text,
+            )
 
             from src.conversation.personal_operations_followup import (
                 answer_personal_operations_followup,
@@ -5644,7 +5666,9 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 session_state["turn_count"] += 1
                 continue
             governed_parse_text = (
-                natural_memory_edit
+                memory_topic_reply
+                if memory_topic_reply
+                else natural_memory_edit
                 if natural_memory_edit
                 else raw_text
                 if explicit_news_reference
@@ -5669,10 +5693,11 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
             )
             inv_result = (
                 None
-                if grounded_brief_followup or conversational_status_followup
+                if not memory_topic_reply and (grounded_brief_followup or conversational_status_followup)
                 else GovernorMediator.parse_governed_invocation(
                     governed_parse_text,
                     session_id=session_id,
+                    memory_recall_topic=memory_recall_topic,
                 )
             )
             if inv_result is None and lowered in {"more", "tell me more", "more please"}:
@@ -6211,6 +6236,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         {"label": "Summarize headlines", "command": "summarize all headlines"},
                     ]
                 if capability_id == 61 and action_result.success and isinstance(action_payload, dict):
+                    if params.get("action") == "search" and not silent_widget_refresh:
+                        session_state["memory_recall_topic"] = str(params.get("query") or "")
                     memory_item = action_payload.get("memory_item")
                     if isinstance(memory_item, dict):
                         item_id = str(memory_item.get("id") or "").strip()
@@ -6360,6 +6387,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 continue
 
             elif isinstance(inv_result, Clarification):
+                if inv_result.expects_memory_topic and not silent_widget_refresh:
+                    session_state["pending_memory_topic"] = True
                 await send_chat_message(
                     ws,
                     inv_result.message,

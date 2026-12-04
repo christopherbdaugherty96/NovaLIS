@@ -667,7 +667,7 @@ MEMORY_LIST_RE = re.compile(
     re.IGNORECASE,
 )
 MEMORY_LIST_FRIENDLY_RE = re.compile(
-    r"^\s*(?:show|list)\s+(?:me\s+)?(?:my\s+|saved\s+)?memories\s*$|^\s*what\s+have\s+you\s+saved\s*$",
+    r"^\s*(?:show|list)\s+(?:me\s+)?(?:my\s+)?(?:saved\s+)?memories\s*$|^\s*what\s+have\s+you\s+saved\s*$",
     re.IGNORECASE,
 )
 MEMORY_RECENT_RE = re.compile(
@@ -679,6 +679,18 @@ MEMORY_SEARCH_RE = re.compile(
     r"|find\s+(?:my\s+)?notes?\s+(?:about|on|for)|look\s+up\s+(?:my\s+)?notes?\s+(?:on|about))\s+(?P<query>.+?)\s*$",
     re.IGNORECASE,
 )
+MEMORY_TOPIC_RE = re.compile(
+    r"^what\s+(?:do\s+you\s+remember|did\s+i\s+tell\s+you|"
+    r"did\s+i\s+save|have\s+you\s+saved|do\s+you\s+have\s+saved)"
+    r"\s+about(?:\s+(?P<topic>.+))?$",
+    re.IGNORECASE,
+)
+MEMORY_TOPIC_FOLLOWUP_RE = re.compile(
+    r"^(?:and\s+)?what\s+else\s+(?:did\s+i\s+tell\s+you|do\s+you\s+remember|"
+    r"do\s+you\s+have\s+saved)(?:\s+about\s+(?:that|it))?$",
+    re.IGNORECASE,
+)
+MEMORY_TOPIC_REFERENCE_RE = re.compile(r"^(?:that|it|this)(?:\s+(?:topic|subject))?$", re.IGNORECASE)
 MEMORY_RECALL_FRIENDLY_RE = re.compile(
     r"^\s*(?:what\s+do\s+you\s+remember(?:\s+about\s+me)?|show\s+(?:me\s+)?what\s+you\s+(?:remember|know)(?:\s+about\s+me)?|what(?:'s| is)\s+in\s+(?:my\s+)?memory"
     r"|recall\s+(?:my\s+)?(?:notes?|memories|memory)|show\s+me\s+my\s+(?:notes?|memories)|what\s+have\s+(?:you\s+)?(?:saved|stored)(?:\s+for\s+me)?"
@@ -1087,6 +1099,7 @@ class Invocation:
 class Clarification:
     capability_id: int
     message: str
+    expects_memory_topic: bool = False
 
 
 def _is_trial_enabled_local_route(
@@ -1160,6 +1173,7 @@ class GovernorMediator:
         text: str,
         session_id: Optional[str] = None,
         *,
+        memory_recall_topic: str = "",
         _skip_trial_schedule_guard: bool = False,
     ) -> Union[Invocation, Clarification, None]:
         t = (text or "").strip()
@@ -1192,7 +1206,7 @@ class GovernorMediator:
         if pending is not None:
             cap_id, _created_at = pending
             if cap_id == 16:
-                alt = GovernorMediator.parse_governed_invocation(t, session_id=None)
+                alt = GovernorMediator.parse_governed_invocation(t, session_id=None, memory_recall_topic=memory_recall_topic)
                 if isinstance(alt, Invocation):
                     return alt
                 if isinstance(alt, Clarification):
@@ -1206,6 +1220,31 @@ class GovernorMediator:
                     )
                 return _cap16_invocation_or_trial_unavailable({"query": t})
             return None
+
+        # Memory search must be checked before SEARCH_RE — "look up my notes on X" matches
+        # both SEARCH_RE ("look up ...") and MEMORY_SEARCH_RE.  Memory intent is specific.
+        mem_search_early = MEMORY_SEARCH_RE.match(t)
+        if mem_search_early:
+            return _invocation_if_enabled(61, {"action": "search", "query": mem_search_early.group("query").strip()})
+
+        # Explicit saved-memory recall is local even when the topic sounds time-sensitive.
+        memory_topic_match = MEMORY_TOPIC_RE.fullmatch(t)
+        if MEMORY_TOPIC_FOLLOWUP_RE.fullmatch(t):
+            memory_topic = memory_recall_topic
+        elif memory_topic_match and (memory_topic_match.group("topic") or "").lower() != "me":
+            memory_topic = (memory_topic_match.group("topic") or "").strip()
+            if MEMORY_TOPIC_REFERENCE_RE.fullmatch(memory_topic):
+                memory_topic = memory_recall_topic
+        else:
+            memory_topic = None
+        if memory_topic is not None:
+            if not memory_topic:
+                return Clarification(
+                    capability_id=61,
+                    message="What topic should I look for in your saved memories?",
+                    expects_memory_topic=True,
+                )
+            return _invocation_if_enabled(61, {"action": "search", "query": memory_topic})
 
         if WEATHER_RE.match(t):
             weather_location = EXPLICIT_WEATHER_LOCATION_RE.match(t)
@@ -1234,6 +1273,7 @@ class GovernorMediator:
             local_candidate = GovernorMediator.parse_governed_invocation(
                 t,
                 session_id=None,
+                memory_recall_topic=memory_recall_topic,
                 _skip_trial_schedule_guard=True,
             )
             if _is_trial_enabled_local_route(local_candidate):
@@ -1389,12 +1429,6 @@ class GovernorMediator:
             return _cap16_invocation_or_trial_unavailable({"query": t.strip()})
         if _looks_like_evidence_sensitive_health_query(t):
             return _cap16_invocation_or_trial_unavailable({"query": t.strip()})
-
-        # Memory search must be checked before SEARCH_RE — "look up my notes on X" matches
-        # both SEARCH_RE ("look up ...") and MEMORY_SEARCH_RE.  Memory intent is specific.
-        mem_search_early = MEMORY_SEARCH_RE.match(t)
-        if mem_search_early:
-            return _invocation_if_enabled(61, {"action": "search", "query": mem_search_early.group("query").strip()})
 
         m = SEARCH_RE.match(t)
         if m:
@@ -1882,8 +1916,6 @@ class GovernorMediator:
 
         if MEMORY_RECENT_RE.match(t):
             return _invocation_if_enabled(61, {"action": "recent"})
-
-        # MEMORY_SEARCH_RE check removed: unreachable — early pre-check at L1014 returns first.
 
         if MEMORY_RECALL_FRIENDLY_RE.match(t):
             return _invocation_if_enabled(61, {"action": "overview"})

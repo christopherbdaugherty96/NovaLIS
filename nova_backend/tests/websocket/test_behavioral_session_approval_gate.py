@@ -47,7 +47,7 @@ def _install_session_gate_baseline(monkeypatch, routes: dict[str, Invocation]) -
         staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
     )
 
-    def _fake_parse(text: str, session_id: str | None = None):
+    def _fake_parse(text: str, session_id: str | None = None, *, memory_recall_topic: str = ""):
         normalized = str(text or "").strip().lower().rstrip(".!?")
         parse_calls.append(normalized)
         return routes.get(normalized)

@@ -967,3 +967,195 @@ def test_general_chat_receives_relevant_explicit_memory_context(monkeypatch):
 
     assert prompts
     assert "Relevant confirmed memory MEM-00020 (thread: Pour Social): Client supplies alcohol; Pour Social does not sell alcohol." in prompts[-1]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_action", "expected_query"),
+    [
+        ("What do you remember about me?", "overview", None),
+        ("Show my saved memories", "list", None),
+        ("What do you remember about my preferences?", "search", "my preferences"),
+        ("What did I tell you about my insurance studies?", "search", "my insurance studies"),
+        ("What am I currently working on?", None, None),
+        ("What do I need to accomplish tomorrow?", None, None),
+        ("How does insurance work?", None, None),
+    ],
+)
+def test_natural_recall_mediation(question, expected_action, expected_query):
+    from src.governor.governor_mediator import GovernorMediator
+
+    result = GovernorMediator.parse_governed_invocation(question, memory_recall_topic="insurance studies")
+    if expected_action is None:
+        assert getattr(result, "capability_id", None) != 61
+    else:
+        assert result.capability_id == 61
+        assert result.params["action"] == expected_action
+        assert result.params.get("query") == expected_query
+
+
+def test_natural_recall_followups_use_current_governed_memory(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from src.executors.memory_governance_executor import MemoryGovernanceExecutor
+    from src.memory.governed_memory_store import GovernedMemoryStore
+    from src.memory.memory_skill import MemorySkill
+
+    store = GovernedMemoryStore(tmp_path / "memory.json")
+    skill = MemorySkill(store=store)
+    original = asyncio.run(skill.handle("remember that my insurance studies start Monday")).data["memory_item"]
+    current = asyncio.run(skill.handle(
+        f"update memory {original['id']}: my insurance studies start Thursday"
+    )).data["memory_item"]
+    executor = MemoryGovernanceExecutor(store=store)
+    calls = []
+
+    async def invoke(_governor, capability_id, params, **authority):
+        assert capability_id == 61
+        calls.append(params["action"])
+        result = executor.execute(SimpleNamespace(params=params, request_id="recall-test"))
+        if params["action"] == "search" and calls.count("search") == 1:
+            store.delete_item(current["id"], confirmed=True)
+        return result
+
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "What did I tell you about my insurance studies?"},
+        {"type": "chat", "text": "list memories", "silent_widget_refresh": True},
+        {"type": "chat", "text": "What else did I tell you about that?"},
+        {"type": "chat", "text": "memory overview"},
+        {"type": "chat", "text": "What else did I tell you about that?"},
+    ])
+    with patch("src.skills.general_chat.generate_chat", side_effect=AssertionError("model should not run")):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+
+    answers = _chat_messages(ws)
+    assert calls == ["search", "list", "search", "overview"]
+    assert any(current["id"] in answer and "Thursday" in answer for answer in answers)
+    assert not any(original["id"] in answer or "Monday" in answer for answer in answers)
+    assert any("could not find a strong governed memory match" in answer for answer in answers)
+    assert any("What topic should I look for in your saved memories?" in answer for answer in answers)
+
+
+def test_explicit_recall_with_research_terms_dispatches_only_to_governed_memory(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from src.executors.memory_governance_executor import MemoryGovernanceExecutor
+    from src.governor.governor_mediator import GovernorMediator
+    from src.memory.governed_memory_store import GovernedMemoryStore
+
+    requests = [
+        ("What did I tell you about my current insurance studies?", "my current insurance studies"),
+        ("What do you remember about my stock portfolio?", "my stock portfolio"),
+        ("What did I tell you about my health yesterday?", "my health yesterday"),
+    ]
+    calls = []
+    executor = MemoryGovernanceExecutor(store=GovernedMemoryStore(tmp_path / "memory.json"))
+
+    async def invoke(_governor, capability_id, params, **authority):
+        calls.append((capability_id, params["action"], params["query"]))
+        assert capability_id == 61
+        return executor.execute(SimpleNamespace(params=params, request_id="recall"))
+
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+    ws = _ScriptedWebSocket([{"type": "chat", "text": question} for question, _ in requests])
+    with (
+        patch("src.skills.general_chat.generate_chat") as model,
+        patch("src.governor.network_mediator.NetworkMediator.request") as network,
+    ):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+
+    assert calls == [(61, "search", topic) for _, topic in requests]
+    model.assert_not_called()
+    network.assert_not_called()
+    assert sum("could not find a strong governed memory match" in answer for answer in _chat_messages(ws)) == len(
+        requests
+    )
+    assert GovernorMediator.parse_governed_invocation("look up today's stock market news").capability_id == 16
+    assert GovernorMediator.parse_governed_invocation("research AI regulation trends").capability_id == 48
+
+
+def test_memory_topic_clarification_is_single_turn_and_session_scoped(monkeypatch):
+    calls = []
+
+    async def invoke(_governor, capability_id, params, **authority):
+        calls.append((capability_id, params.get("action"), params.get("query")))
+        return ActionResult.ok("Isolated result.", data={}, request_id="clarification")
+
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+
+    def run(*messages):
+        ws = _ScriptedWebSocket([
+            {"type": "chat", "text": message} if isinstance(message, str) else message
+            for message in messages
+        ])
+        asyncio.run(brain_server.websocket_endpoint(ws))
+        return _chat_messages(ws)
+
+    prompt = "What else did I tell you about that?"
+    with patch("src.governor.network_mediator.NetworkMediator.request") as network:
+        answers = run(
+            prompt,
+            {"type": "chat", "text": "list memories", "silent_widget_refresh": True},
+            "my current stock portfolio?",
+            "memory overview",
+            prompt,
+            "never mind",
+            prompt,
+            "What is on my calendar?",
+            prompt,
+            {"type": "cancel"},
+            prompt,
+        )
+        run("calendar")
+        network.assert_not_called()
+
+    assert calls == [
+        (61, "list", None),
+        (61, "search", "my current stock portfolio"),
+        (61, "overview", None),
+        (57, None, None),
+        (57, None, None),
+    ]
+    assert any("canceled the memory lookup" in answer for answer in answers)
+    assert sum("What topic should I look for" in answer for answer in answers) == 5
+
+
+def test_memory_cancellation_acknowledges_the_dashboard_turn(monkeypatch):
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "turn_id": "ui-turn-100-1", "text": "What else did I tell you about that?"},
+        {"type": "chat", "turn_id": "ui-turn-100-2", "text": "never mind"},
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+
+    prompt_index = next(
+        i for i, msg in enumerate(ws.sent_messages)
+        if "What topic should I look for" in msg.get("message", "")
+    )
+    frames = [msg for msg in ws.sent_messages[prompt_index:] if msg.get("type") in {"chat", "chat_done"}]
+    assert [(frame["type"], frame["turn_id"]) for frame in frames] == [
+        ("chat", "ui-turn-100-1"),
+        ("chat_done", "ui-turn-100-1"),
+        ("chat", "ui-turn-100-2"),
+        ("chat_done", "ui-turn-100-2"),
+    ]
+    assert "canceled the memory lookup" in frames[2]["message"]
