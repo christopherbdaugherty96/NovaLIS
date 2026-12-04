@@ -1828,7 +1828,9 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 and not is_project_context_continuation(raw_text)
             ):
                 session_state["project_context_active"] = False
+            memory_recall_topic = ""
             if not silent_widget_refresh:
+                memory_recall_topic = session_state.pop("memory_recall_topic", "")
                 session_state["user_message_seq"] += 1
                 retire_unrelated_news_focus(raw_text, session_state)
             current_activity_origin = activity_origin_for_request(
@@ -5673,6 +5675,7 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 else GovernorMediator.parse_governed_invocation(
                     governed_parse_text,
                     session_id=session_id,
+                    memory_recall_topic=memory_recall_topic,
                 )
             )
             if inv_result is None and lowered in {"more", "tell me more", "more please"}:
@@ -6211,6 +6214,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         {"label": "Summarize headlines", "command": "summarize all headlines"},
                     ]
                 if capability_id == 61 and action_result.success and isinstance(action_payload, dict):
+                    if params.get("action") == "search" and not silent_widget_refresh:
+                        session_state["memory_recall_topic"] = str(params.get("query") or "")
                     memory_item = action_payload.get("memory_item")
                     if isinstance(memory_item, dict):
                         item_id = str(memory_item.get("id") or "").strip()
