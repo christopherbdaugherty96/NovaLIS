@@ -1039,3 +1039,46 @@ def test_natural_recall_followups_use_current_governed_memory(monkeypatch, tmp_p
     assert not any(original["id"] in answer or "Monday" in answer for answer in answers)
     assert any("could not find a strong governed memory match" in answer for answer in answers)
     assert any("What topic should I look for in your saved memories?" in answer for answer in answers)
+
+
+def test_explicit_recall_with_research_terms_dispatches_only_to_governed_memory(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from src.executors.memory_governance_executor import MemoryGovernanceExecutor
+    from src.governor.governor_mediator import GovernorMediator
+    from src.memory.governed_memory_store import GovernedMemoryStore
+
+    requests = [
+        ("What did I tell you about my current insurance studies?", "my current insurance studies"),
+        ("What do you remember about my stock portfolio?", "my stock portfolio"),
+        ("What did I tell you about my health yesterday?", "my health yesterday"),
+    ]
+    calls = []
+    executor = MemoryGovernanceExecutor(store=GovernedMemoryStore(tmp_path / "memory.json"))
+
+    async def invoke(_governor, capability_id, params, **authority):
+        calls.append((capability_id, params["action"], params["query"]))
+        assert capability_id == 61
+        return executor.execute(SimpleNamespace(params=params, request_id="recall"))
+
+    monkeypatch.setattr(
+        brain_server.SessionRouter,
+        "evaluate_gate",
+        staticmethod(lambda *args, **kwargs: GateResult(handled=False)),
+    )
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+    ws = _ScriptedWebSocket([{"type": "chat", "text": question} for question, _ in requests])
+    with (
+        patch("src.skills.general_chat.generate_chat") as model,
+        patch("src.governor.network_mediator.NetworkMediator.request") as network,
+    ):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+
+    assert calls == [(61, "search", topic) for _, topic in requests]
+    model.assert_not_called()
+    network.assert_not_called()
+    assert sum("could not find a strong governed memory match" in answer for answer in _chat_messages(ws)) == len(
+        requests
+    )
+    assert GovernorMediator.parse_governed_invocation("look up today's stock market news").capability_id == 16
+    assert GovernorMediator.parse_governed_invocation("research AI regulation trends").capability_id == 48

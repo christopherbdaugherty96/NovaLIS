@@ -1220,6 +1220,21 @@ class GovernorMediator:
                 return _cap16_invocation_or_trial_unavailable({"query": t})
             return None
 
+        # Explicit saved-memory recall is local even when the topic sounds time-sensitive.
+        memory_topic_match = MEMORY_TOPIC_RE.fullmatch(t)
+        if MEMORY_TOPIC_FOLLOWUP_RE.fullmatch(t):
+            memory_topic = memory_recall_topic
+        elif memory_topic_match and (memory_topic_match.group("topic") or "").lower() != "me":
+            memory_topic = (memory_topic_match.group("topic") or "").strip()
+            if MEMORY_TOPIC_REFERENCE_RE.fullmatch(memory_topic):
+                memory_topic = memory_recall_topic
+        else:
+            memory_topic = None
+        if memory_topic is not None:
+            if not memory_topic:
+                return Clarification(capability_id=61, message="What topic should I look for in your saved memories?")
+            return _invocation_if_enabled(61, {"action": "search", "query": memory_topic})
+
         if WEATHER_RE.match(t):
             weather_location = EXPLICIT_WEATHER_LOCATION_RE.match(t)
             location = (
@@ -1409,20 +1424,6 @@ class GovernorMediator:
         mem_search_early = MEMORY_SEARCH_RE.match(t)
         if mem_search_early:
             return _invocation_if_enabled(61, {"action": "search", "query": mem_search_early.group("query").strip()})
-
-        memory_topic_match = MEMORY_TOPIC_RE.fullmatch(t)
-        if MEMORY_TOPIC_FOLLOWUP_RE.fullmatch(t):
-            memory_topic = memory_recall_topic
-        elif memory_topic_match and (memory_topic_match.group("topic") or "").lower() != "me":
-            memory_topic = (memory_topic_match.group("topic") or "").strip()
-            if MEMORY_TOPIC_REFERENCE_RE.fullmatch(memory_topic):
-                memory_topic = memory_recall_topic
-        else:
-            memory_topic = None
-        if memory_topic is not None:
-            if not memory_topic:
-                return Clarification(capability_id=61, message="What topic should I look for in your saved memories?")
-            return _invocation_if_enabled(61, {"action": "search", "query": memory_topic})
 
         m = SEARCH_RE.match(t)
         if m:
