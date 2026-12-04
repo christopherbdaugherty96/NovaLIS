@@ -4329,10 +4329,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 )
                 continue
 
+            from src.governor.governor_mediator import normalize_intent_apostrophes
+
             calendar_command = (
                 "what do i have tomorrow"
                 if relative_calendar_action == "tomorrow"
-                else lowered
+                else normalize_intent_apostrophes(lowered)
             )
             if relative_calendar_action.startswith("calendar on "):
                 calendar_command = relative_calendar_action

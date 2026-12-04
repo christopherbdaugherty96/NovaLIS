@@ -1313,3 +1313,20 @@ def test_read_only_reminder_intent(question, expected):
     from src.websocket.intent_patterns import reminder_read_scope
 
     assert reminder_read_scope(question) == expected
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2018", "\u2019", "\u02bc"])
+def test_calendar_intent_accepts_typographic_apostrophes(apostrophe):
+    from src.governor.governor_mediator import GovernorMediator
+
+    result = GovernorMediator.parse_governed_invocation(f"What{apostrophe}s on my calendar tomorrow?")
+    assert result.capability_id == 57
+    assert result.params["scope"] == "tomorrow"
+
+
+def test_calendar_matching_does_not_normalize_memory_payload():
+    from src.governor.governor_mediator import GovernorMediator
+
+    result = GovernorMediator.parse_governed_invocation("memory save Test: Chris’s umbrella")
+    assert result.capability_id == 61
+    assert "Chris’s umbrella" in result.params.values()
