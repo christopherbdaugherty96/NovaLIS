@@ -413,9 +413,16 @@ def _normalized_memory_reference(value: str) -> str:
 _ANSWER_SOURCE_QUESTION_RE = re.compile(
     r"^(?:where (?:did|does) (?:that|this|it)(?: (?:information|answer|result))? come from|"
     r"what (?:is|was) the (?:source|evidence)(?: for (?:that|this|it|"
-    r"(?:that|this|the) (?:answer|result|information|memory|calendar)|MEM-[A-Za-z0-9_-]+))?)$",
+    r"(?:that|this|the) (?:answer|result|information|memory|calendar|weather|news|brief)|MEM-[A-Za-z0-9_-]+))?)$",
     re.IGNORECASE,
 )
+
+
+def _remember_grounded_source(session_state: dict[str, Any], domain: str) -> None:
+    # Resolve evidence while the foreground widget is current, before any silent hydration.
+    source = answer_grounded_brief_followup("Where did that information come from?", session_state)
+    if source:
+        session_state["foreground_answer_source"] = (domain, source)
 
 
 def _memory_answer_source(payload: dict[str, Any], action: str) -> str:
@@ -1904,7 +1911,7 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         memory_topic_reply = f"memory show {named_record.group(0)}"
                     else:
                         requested_domain = next(
-                            (domain for domain in ("memory", "calendar") if re.search(
+                            (domain for domain in ("memory", "calendar", "weather", "news") if re.search(
                                 rf"\b{domain}\b", source_question, re.IGNORECASE
                             )),
                             None,
@@ -2969,6 +2976,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     session_state["last_response"] = message
                     await send_chat_message(ws, message, tone_domain="daily")
                 store_brief_widget(session_state, "news", news_widget, set_focus=not silent_widget_refresh)
+                if not silent_widget_refresh and items and news_widget["status"] in {"ok", "partial"}:
+                    _remember_grounded_source(session_state, "news")
                 session_state["last_sources"] = _extract_sources_from_results(items)
                 session_state["last_source_links"] = _extract_source_links(items)
                 await ws_send(ws, news_widget)
@@ -3029,6 +3038,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         await send_chat_message(ws, message, tone_domain="daily")
                     if isinstance(weather_widget, dict) and weather_widget.get("type") == "weather":
                         store_brief_widget(session_state, "weather", weather_widget, set_focus=not silent_widget_refresh)
+                        if not silent_widget_refresh:
+                            _remember_grounded_source(session_state, "weather")
                         await ws_send(ws, weather_widget)
                     else:
                         fallback_weather_widget = {
@@ -5474,6 +5485,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         await send_chat_done(ws)
                         continue
                     available = _awareness.to_dict()["available_count"]
+                    if available:
+                        _remember_grounded_source(session_state, "awareness_brief")
                     total = _awareness.to_dict()["total_count"]
                     await send_chat_message(
                         ws,
@@ -6427,10 +6440,16 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 ):
                     if capability_id == 55 and isinstance(action_payload["widget"], dict):
                         store_brief_widget(session_state, "weather", action_payload["widget"], set_focus=not suppress_silent_chat)
+                        if action_result.success and not silent_widget_refresh and not suppress_silent_chat:
+                            _remember_grounded_source(session_state, "weather")
                     elif capability_id == 56 and isinstance(action_payload["widget"], dict):
                         store_brief_widget(session_state, "news", action_payload["widget"], set_focus=not suppress_silent_chat)
+                        if action_result.success and not silent_widget_refresh and not suppress_silent_chat:
+                            _remember_grounded_source(session_state, "news")
                     elif capability_id == 57 and isinstance(action_payload["widget"], dict):
                         store_brief_widget(session_state, "calendar", action_payload["widget"], set_focus=not suppress_silent_chat)
+                        if action_result.success and not silent_widget_refresh and not suppress_silent_chat:
+                            _remember_grounded_source(session_state, "calendar")
                     await ws_send(ws, action_payload["widget"])
                 elif capability_id == 32 and action_result.success and isinstance(action_payload, dict):
                     await ws_send(ws, {"type": "system", "data": action_payload, "summary": action_message})

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from datetime import datetime
@@ -1210,6 +1210,11 @@ def test_memory_clarification_owns_its_turn_after_calendar_and_reminders(monkeyp
 
 def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
     async def calendar(_governor, command, _session_id, **kwargs):
+        if command.casefold() == "weather":
+            return None, ActionResult.ok(
+                "Cloudy.",
+                data={"widget": {"type": "weather", "data": {"summary": "Cloudy.", "provider": "Fixture Weather"}}},
+            )
         assert command == "calendar"
         return None, ActionResult.ok(
             "Nothing on your calendar today.",
@@ -1228,6 +1233,9 @@ def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
     monkeypatch.setattr(brain_server, "invoke_governed_capability", memory)
     source = "Where did that information come from?"
     ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "weather"},
+        {"type": "chat", "text": "calendar", "silent_widget_refresh": True},
+        {"type": "chat", "text": source},
         {"type": "chat", "text": "calendar"},
         {"type": "chat", "text": "What did I tell you about my insurance studies?"},
         {"type": "chat", "text": "calendar", "silent_widget_refresh": True},
@@ -1241,6 +1249,7 @@ def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
     ])
     asyncio.run(brain_server.websocket_endpoint(ws))
     answers = _chat_messages(ws)
+    assert any("Sourced weather facts" in answer and "Fixture Weather" in answer for answer in answers)
     assert any("no matching record" in answer for answer in answers)
     assert any("Saved memory records: MEM-EXAMPLE (explicit_user_save)" in answer for answer in answers)
     assert any("Calendar source: example.ics" in answer for answer in answers)
