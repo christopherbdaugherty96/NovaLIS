@@ -375,16 +375,22 @@ def _validated_unload_executable(path: Path | None) -> tuple[Path | None, str]:
     return executable, "pass"
 
 
-async def _drain_greeting(ws: Any) -> None:
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        try:
-            raw = await asyncio.wait_for(ws.recv(), timeout=max(0.1, deadline - time.monotonic()))
-        except asyncio.TimeoutError:
-            return
-        payload = json.loads(raw)
-        if payload.get("type") == "chat_done":
-            return
+async def _wait_for_session_ready(ws: Any, timeout: float = 15.0) -> None:
+    async def receive_greeting() -> None:
+        greeted = False
+        while True:
+            payload = json.loads(await ws.recv())
+            if payload.get("turn_id"):
+                continue
+            if payload.get("type") == "chat" and payload.get("message"):
+                greeted = True
+            elif payload.get("type") == "chat_done" and greeted:
+                return
+
+    try:
+        await asyncio.wait_for(receive_greeting(), timeout=timeout)
+    except asyncio.TimeoutError as error:
+        raise TimeoutError("Application session did not complete its startup greeting") from error
 
 
 def _score(prompt_index: int, response: str) -> str:
@@ -429,10 +435,13 @@ async def _run_turn(
 
     async def receive_turn() -> None:
         nonlocal first_chat
-        await ws.send(json.dumps({"text": prompt, "channel": "text"}))
+        turn_id = f"ui-turn-{time.time_ns() // 1000}-{prompt_index + 1}"
+        await ws.send(json.dumps({"text": prompt, "channel": "text", "turn_id": turn_id}))
         while True:
             raw = await ws.recv()
             payload = json.loads(raw)
+            if payload.get("turn_id") != turn_id:
+                continue
             kind = str(payload.get("type") or "")
             if kind == "chat":
                 if first_chat is None:
@@ -506,7 +515,7 @@ async def _run_conversation(
     turns: list[TurnResult] = []
     stop_reason = "complete"
     async with websockets.connect("ws://127.0.0.1:8000/ws", **_websocket_options()) as ws:
-        await _drain_greeting(ws)
+        await _wait_for_session_ready(ws)
         prompts = (MINIMAL_PROMPT, *CONTEXT_PROMPTS)
         for index, prompt in enumerate(prompts):
             if index == 0:

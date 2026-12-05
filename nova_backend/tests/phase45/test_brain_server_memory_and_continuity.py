@@ -1315,6 +1315,45 @@ def test_read_only_reminder_intent(question, expected):
     assert reminder_read_scope(question) == expected
 
 
+@pytest.mark.parametrize(("prompt", "expected"), [
+    ("Do I have any reminders I should handle?", "active"),
+    ("Show my active reminders", "active"),
+    ("Any overdue reminders?", "overdue"),
+    ("Do I have any upcoming reminders?", "upcoming"),
+    ("Are there any reminders due right now?", "due"),
+    ("List my completed reminders", "completed"),
+    ("Show my active reminders overdue", None),
+    ("Delete my completed reminders", None),
+])
+def test_scoped_reminder_reply_is_correlated_and_read_only(monkeypatch, tmp_path, prompt, expected):
+    from src.tasks.notification_schedule_store import NotificationScheduleStore
+
+    state = tmp_path / "schedules.json"
+    store = NotificationScheduleStore(state)
+    original = state.read_bytes()
+    read = patch.object(store, "list_reminders", wraps=store.list_reminders)
+    monkeypatch.setattr(brain_server, "NotificationScheduleStore", lambda: store)
+    turn_id = "ui-turn-123-1"
+    ws = _ScriptedWebSocket([{"type": "chat", "text": prompt, "turn_id": turn_id}])
+    with read as list_reminders:
+        asyncio.run(brain_server.websocket_endpoint(ws))
+    replies = [
+        message["message"] for message in ws.sent_messages
+        if message.get("type") == "chat" and message.get("turn_id") == turn_id
+    ]
+    if expected is None:
+        list_reminders.assert_not_called()
+        assert not any("No completed reminders" in reply or "No active reminders" in reply for reply in replies)
+    else:
+        list_reminders.assert_called_once_with(expected)
+        assert replies == [f"No {expected} reminders."]
+        assert any(
+            message.get("type") == "chat_done" and message.get("turn_id") == turn_id
+            for message in ws.sent_messages
+        )
+    assert state.read_bytes() == original
+
+
 @pytest.mark.parametrize("apostrophe", ["'", "\u2018", "\u2019", "\u02bc"])
 def test_calendar_intent_accepts_typographic_apostrophes(apostrophe):
     from src.governor.governor_mediator import GovernorMediator

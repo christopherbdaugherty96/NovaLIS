@@ -602,3 +602,52 @@ def test_unknown_model_residency_holds_before_backend_start(
     assert captured["model_residency_before"] == "unknown"
     assert captured["verdict"] == "HOLD"
 
+
+@pytest.mark.asyncio
+async def test_session_readiness_requires_startup_chat_and_completion() -> None:
+    class Socket:
+        frames = iter([
+            {"type": "chat_done"},
+            {"type": "chat", "turn_id": "ui-turn-1-1", "message": "Other turn"},
+            {"type": "chat_done", "turn_id": "ui-turn-1-1"},
+            {"type": "chat", "message": "Startup greeting"},
+            {"type": "chat_done", "turn_id": "ui-turn-1-2"},
+            {"type": "chat_done"},
+        ])
+
+        async def recv(self) -> str:
+            return json.dumps(next(self.frames))
+
+    ws = Socket()
+    await MODULE._wait_for_session_ready(ws)
+    assert next(ws.frames, None) is None
+    with pytest.raises(TimeoutError, match="startup greeting"):
+        await MODULE._wait_for_session_ready(_BlockingWebSocket(), timeout=0.01)
+
+
+@pytest.mark.asyncio
+async def test_turn_ignores_greeting_hydration_and_unrelated_turn(monkeypatch) -> None:
+    monkeypatch.setattr(
+        MODULE, "memory_sample", lambda: MODULE.MemorySample(4 * 1024**3, 50.0, None, None)
+    )
+
+    class Socket(_BlockingWebSocket):
+        async def recv(self) -> str:
+            if not hasattr(self, "frames"):
+                turn_id = self.sent[0]["turn_id"]
+                self.frames = iter([
+                    {"type": "chat", "message": "Startup greeting"},
+                    {"type": "chat_done"},
+                    {"type": "chat_done", "turn_id": "ui-turn-1-2"},
+                    {"type": "error", "turn_id": "ui-turn-1-3"},
+                    {"type": "memory_overview", "turn_id": turn_id},
+                    {"type": "chat", "turn_id": turn_id, "message": "RAM and storage"},
+                    {"type": "chat_done", "turn_id": turn_id},
+                ])
+            return json.dumps(next(self.frames))
+
+    result = await MODULE._run_turn(
+        Socket(), "prompt", 0, 1.0, 512 * 1024**2, lambda: MODULE.CleanupResult("cancel")
+    )
+    assert result.response == "RAM and storage"
+    assert result.error is None
