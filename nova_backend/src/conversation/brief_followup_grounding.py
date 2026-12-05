@@ -323,6 +323,7 @@ def store_brief_widget(
         _validate_active_calendar_event(session_state, events)
         if set_focus:
             session_state["active_brief_item"] = "calendar"
+            session_state["foreground_calendar"] = dict(widget)
             session_state["active_calendar_date"] = (
                 widget.get("date")
                 if widget.get("status") == "ok" and widget.get("connected") is True
@@ -1019,6 +1020,23 @@ def _answer_news_followup(query: str, state: dict[str, Any]) -> str:
         + "\n".join(lines)
         + "\n\nInference: These are the items Nova has loaded; I should not add details beyond them without a fresh source."
     )
+
+
+_FIRST_CALENDAR_EVENT_RE = re.compile(
+    r"\s*(?:when is|what time is) the first (?:event|thing|one|appointment)\s*[.?!]*",
+    re.IGNORECASE,
+)
+
+
+def answer_first_foreground_calendar_event(text: str, calendar: dict[str, Any] | None) -> str | None:
+    if calendar is None or not _FIRST_CALENDAR_EVENT_RE.fullmatch(text):
+        return None
+    if calendar.get("status") != "ok" or calendar.get("connected") is not True:
+        return "I can't tell when the first event is because the preceding calendar result was unavailable."
+    events = _sorted_calendar_events(list(calendar.get("events") or []))
+    if not events:
+        return "There is no first event in the calendar result I just showed."
+    return "First event in the calendar result:\n" + _calendar_event_line(events[0], 1)
 
 
 def _answer_calendar_followup(query: str, state: dict[str, Any]) -> str:

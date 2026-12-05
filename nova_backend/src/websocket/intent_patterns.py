@@ -13,6 +13,9 @@ from __future__ import annotations
 import re
 
 from src.build_phase import PHASE_4_2_ENABLED
+from src.conversation.local_conversation_summary import (
+    LOCAL_CONVERSATION_SUMMARY_RE as LOCAL_CONVERSATION_SUMMARY_RE,
+)
 
 # -------------------------------------------------
 # Phase 4.2 patterns
@@ -204,15 +207,6 @@ SESSION_ACTIVITY_RECAP_RE = re.compile(
     r"|what actions did you perform"
     r"|what happened during this session"
     r"|what can you verify happened"
-    r")\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
-
-LOCAL_CONVERSATION_SUMMARY_RE = re.compile(
-    r"^\s*(?:"
-    r"summari[sz]e\s+our\s+discussion"
-    r"|recap\s+what\s+we\s+discussed"
-    r"|summari[sz]e\s+our\s+conversation\s+so\s+far"
     r")\s*[?!.]*\s*$",
     re.IGNORECASE,
 )
