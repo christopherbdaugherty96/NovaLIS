@@ -791,3 +791,35 @@ def _extract_phase42_query(text: str) -> str | None:
         return None
     query = (match.group("query") or "").strip()
     return query or None
+
+
+_RELATIVE_TOMORROW_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:and\s+)?what\s+about\s+tomorrow\s*[?!.]*\s*$",
+    re.IGNORECASE,
+)
+_RELATIVE_NEXT_DAY_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?(?:the\s+)?(?:next day|day after that)\s*[?!.]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def relative_calendar_day(text: str) -> str:
+    if _RELATIVE_NEXT_DAY_FOLLOWUP_RE.fullmatch(text):
+        return "next_day"
+    if _RELATIVE_TOMORROW_FOLLOWUP_RE.fullmatch(text):
+        return "tomorrow"
+    return ""
+
+
+_MEMORY_TOPIC_COMMAND_RE = re.compile(
+    r"^(?:what|when|where|who|why|how|can|could|would|is|are|do|does|"
+    r"show|open|search|look up|find|research|tell|set|add|delete|forget|"
+    r"remember|save|list|edit|update|send|draft|schedule|remind)\b",
+    re.IGNORECASE,
+)
+
+
+def is_memory_topic_reply(topic: str) -> bool:
+    """Recognize a short topic fragment after a memory clarification."""
+    return bool(0 < len(topic) <= 200 and not re.search(r"[?\r\n]", topic)
+                and not _MEMORY_TOPIC_COMMAND_RE.match(topic))
