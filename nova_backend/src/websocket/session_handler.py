@@ -6495,7 +6495,9 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         if action_result.success and not silent_widget_refresh and not suppress_silent_chat:
                             _remember_grounded_source(session_state, "news")
                     elif capability_id == 57 and isinstance(action_payload["widget"], dict):
-                        store_brief_widget(session_state, "calendar", action_payload["widget"], set_focus=not suppress_silent_chat)
+                        store_brief_widget(
+                            session_state, "calendar", action_payload["widget"], set_focus=not silent_widget_refresh
+                        )
                         if action_result.success and not silent_widget_refresh and not suppress_silent_chat:
                             _remember_grounded_source(session_state, "calendar")
                     await ws_send(ws, action_payload["widget"])

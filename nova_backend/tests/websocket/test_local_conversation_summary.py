@@ -247,6 +247,7 @@ def test_personal_schedule_and_recap_never_enter_external_research(monkeypatch, 
 
 @pytest.mark.parametrize(("intervening", "expected"), [
     ({"text": "calendar", "silent_widget_refresh": True}, "Original fictional event"),
+    ({"text": "What's on my calendar tomorrow?", "silent_widget_refresh": True}, "Original fictional event"),
     ({"text": "Show my active reminders"}, "ordinary fallback"),
 ])
 def test_first_event_uses_foreground_calendar_until_topic_changes(monkeypatch, intervening, expected):
@@ -260,16 +261,19 @@ def test_first_event_uses_foreground_calendar_until_topic_changes(monkeypatch, i
         title = "Original fictional event" if calendar_reads == 1 else "Background fictional event"
         return ActionResult.ok("Calendar is loaded.", data={"widget": {
             "type": "calendar", "status": "ok", "connected": True, "date": "2026-12-05",
-            "summary": "Calendar is loaded.", "events": [
+            "summary": "Calendar is loaded.",
+            "source_label": "foreground.ics" if calendar_reads == 1 else "background.ics",
+            "events": [
                 {"title": title, "date": "2026-12-05", "time": "9:00 AM"},
             ],
         }})
 
     monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
     ws = _ScriptedWebSocket([
-        {"type": "chat", "text": "What's on my calendar today?", "turn_id": "ui-turn-910-1"},
+        {"type": "chat", "text": "calendar", "turn_id": "ui-turn-910-1"},
         {"type": "chat", "turn_id": "ui-turn-910-2", **intervening},
         {"type": "chat", "text": "When is the first thing?", "turn_id": "ui-turn-910-3"},
+        {"type": "chat", "text": "Where did that information come from?", "turn_id": "ui-turn-910-4"},
     ])
     with patch("src.skills.general_chat.generate_chat", return_value="ordinary fallback"):
         asyncio.run(brain_server.websocket_endpoint(ws))
@@ -280,6 +284,19 @@ def test_first_event_uses_foreground_calendar_until_topic_changes(monkeypatch, i
     assert len(replies) == 1
     assert expected in replies[0]
     assert "Background fictional event" not in replies[0]
+    provenance = [
+        frame["message"] for frame in ws.sent_messages
+        if frame.get("turn_id") == "ui-turn-910-4" and frame["type"] == "chat"
+    ]
+    assert len(provenance) == 1
+    assert "background.ics" not in provenance[0]
+    if intervening.get("silent_widget_refresh"):
+        assert calendar_reads == 2
+        assert "Calendar source: foreground.ics." in provenance[0]
+    else:
+        assert calendar_reads == 1
+        assert "foreground.ics" not in provenance[0]
+
 
 
 @pytest.mark.parametrize(("prompt", "capability_id"), [
@@ -292,3 +309,31 @@ def test_local_recap_precedence_preserves_public_research(prompt, capability_id)
 
     invocation = GovernorMediator.parse_governed_invocation(prompt)
     assert getattr(invocation, "capability_id", None) == capability_id
+
+@pytest.mark.parametrize(("available", "expected"), [
+    (True, "There is no first event"),
+    (False, "the preceding calendar result was unavailable"),
+])
+def test_first_event_distinguishes_empty_and_unavailable_calendar(monkeypatch, available, expected):
+    _disable_unrelated_gate(monkeypatch)
+    reads = []
+
+    async def invoke(_governor, capability_id, params, **kwargs):
+        reads.append(capability_id)
+        widget = {"type": "calendar", "status": "ok" if available else "unavailable",
+                  "connected": available, "date": "2026-12-05", "events": []}
+        make_result = ActionResult.ok if available else ActionResult.failure
+        return make_result("Calendar result.", data={"widget": widget})
+
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", invoke)
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "What's on my calendar today?", "turn_id": "ui-turn-920-1"},
+        {"type": "chat", "text": "When is the first thing?", "turn_id": "ui-turn-920-2"},
+    ])
+    with patch("src.skills.general_chat.generate_chat", side_effect=AssertionError("No model needed")):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+    second = [frame for frame in ws.sent_messages
+              if frame.get("turn_id") == "ui-turn-920-2" and frame["type"] in {"chat", "chat_done"}]
+    assert [frame["type"] for frame in second] == ["chat", "chat_done"]
+    assert expected in second[0]["message"]
+    assert reads == [57]
