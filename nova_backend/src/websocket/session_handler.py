@@ -9,7 +9,7 @@ import uuid
 from collections import deque
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -32,6 +32,7 @@ from src.conversation.news_evidence_integrity import (
     record_news_evidence_result,
     retire_news_evidence_for_unrelated_turn,
 )
+from src.conversation.shared_interpretation import Intent, Observation, ShadowSession
 from src.durability.corruption import StateCorruptError
 from src.durability.maintenance import MaintenanceActiveError
 from src.governor.approval_grants import ApprovalCapabilityDisabledError, ApprovalGrantError
@@ -839,7 +840,9 @@ async def _await_working_context(ws: WebSocket, build, pending: deque[str], max_
             await asyncio.gather(initialization, inbound, return_exceptions=True)
 
 
-async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
+async def run_websocket_session(
+    ws: WebSocket, deps: Any, *, shadow_observer: Callable[[Observation], None] | None = None,
+) -> None:
     """Run Nova's websocket session loop using the assembled runtime module as deps."""
     log = deps.log
     ws_idle_timeout_seconds = int(os.environ.get("NOVA_WS_IDLE_TIMEOUT_SECONDS", "60"))
@@ -856,6 +859,11 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
     send_chat_message = deps.send_chat_message
     send_trust_status = deps.send_trust_status
     send_chat_done = deps.send_chat_done
+    shadow = ShadowSession(shadow_observer) if shadow_observer is not None else None
+    if shadow is not None:
+        async def send_chat_done(ws, turn_id=None, usage_meta=None):
+            await deps.send_chat_done(ws, turn_id=turn_id, usage_meta=usage_meta)
+            shadow.complete(turn_id)
     set_current_ws_turn_id = getattr(deps, "set_current_ws_turn_id", None)
     GovernorMediator = deps.GovernorMediator
     is_trial_local_current_info_chat = deps.is_trial_local_current_info_chat
@@ -1873,6 +1881,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
             if callable(set_current_ws_turn_id):
                 set_current_ws_turn_id(incoming_turn_id)
 
+            if shadow is not None:
+                if silent_widget_refresh:
+                    shadow.turn_id = None
+                else:
+                    shadow.start(raw_text, incoming_turn_id)
+
             memory_recall_topic = ""
             memory_topic_reply = ""
             if not silent_widget_refresh:
@@ -1907,6 +1921,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 first_event_answer = answer_first_foreground_calendar_event(raw_text, preceding_calendar)
                 if first_event_answer is not None:
                     session_state["foreground_calendar"] = preceding_calendar
+                    if shadow is not None:
+                        shadow.mark(Intent.FIRST_EVENT, retain=True)
                     await _complete_immediate_turn(first_event_answer, remember_response=False, tone_domain="daily")
                     continue
                 previous_source = session_state.pop("foreground_answer_source", None)
@@ -1926,6 +1942,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         if previous_source and (requested_domain is None or requested_domain == previous_source[0]):
                             session_state["foreground_answer_source"] = previous_source
                             provenance = previous_source[1]
+                            if shadow is not None:
+                                shadow.mark(Intent.DEFER, retain=True)
                         else:
                             provenance = "Which answer or saved memory record would you like the source for?"
                         await _complete_immediate_turn(provenance, remember_response=False)
@@ -2637,6 +2655,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 continue
 
             if LOCAL_CONVERSATION_SUMMARY_RE.match(text):
+                if shadow is not None:
+                    shadow.mark(Intent.RECAP, presented=True)
                 activity_recap = render_session_activity_recap(
                     session_id=trusted_session_id,
                     activity_facts=session_state.get("session_activity_facts") or [],
@@ -4381,6 +4401,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     calendar_command,
                     session_id,
                 )
+                if shadow is not None:
+                    shadow.mark(Intent.CALENDAR, presented=True)
                 if calendar_result is None:
                     unavailable_widget = {"type": "calendar", "summary": "Unavailable.", "events": []}
                     if not silent_widget_refresh:
@@ -4639,6 +4661,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
 
             reminder_scope = None if silent_widget_refresh else reminder_read_scope(raw_text)
             if reminder_scope and command_lowered not in SHOW_SCHEDULES_COMMANDS:
+                if shadow is not None:
+                    shadow.mark(Intent.REMINDERS, presented=True)
                 try:
                     reminders = notification_schedules.list_reminders(reminder_scope)
                 except StateCorruptError:
@@ -4669,6 +4693,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 )
                 continue
             if command_lowered in SHOW_SCHEDULES_COMMANDS or overdue_question:
+                if shadow is not None:
+                    shadow.mark(Intent.REMINDERS, presented=True)
                 try:
                     snapshot = notification_schedules.summarize()
                     if overdue_question:
@@ -5935,6 +5961,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     params = prepared_params
                     memory_action = str(params.get("action") or "").strip().lower()
                     if memory_action in {"delete", "unlock", "supersede"}:
+                        if shadow is not None:
+                            shadow.mark(Intent.MUTATION)
                         session_state["pending_governed_confirm"] = {
                             "capability_id": capability_id,
                             "params": dict(params),
@@ -5947,6 +5975,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         continue
 
                 if capability_id == 48:
+                    if shadow is not None:
+                        shadow.mark(Intent.RESEARCH)
                     from src.executors.multi_source_reporting_executor import (
                         build_cap48_network_plan,
                     )
@@ -6354,6 +6384,13 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                         {"label": "Retry brief", "command": "daily brief"},
                         {"label": "Summarize headlines", "command": "summarize all headlines"},
                     ]
+                if shadow is not None:
+                    if capability_id == 57:
+                        shadow.mark(Intent.CALENDAR, presented=True)
+                    elif capability_id == 61 and params.get("action") in {"search", "show", "list", "recent", "overview"}:
+                        shadow.mark(Intent.MEMORY, presented=True)
+                    elif capability_id == 16:
+                        shadow.mark(Intent.RESEARCH)
                 if capability_id == 61 and action_result.success and isinstance(action_payload, dict):
                     if not silent_widget_refresh and params.get("action") in {"search", "show", "list", "recent", "overview"}:
                         session_state["foreground_answer_source"] = (
@@ -6518,6 +6555,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 continue
 
             elif isinstance(inv_result, Clarification):
+                if shadow is not None:
+                    shadow.mark(Intent.CLARIFY)
                 if inv_result.expects_memory_topic and not silent_widget_refresh:
                     session_state["pending_memory_topic"] = True
                 await send_chat_message(
