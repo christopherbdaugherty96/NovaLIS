@@ -9,7 +9,7 @@ import uuid
 from collections import deque
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -32,7 +32,7 @@ from src.conversation.news_evidence_integrity import (
     record_news_evidence_result,
     retire_news_evidence_for_unrelated_turn,
 )
-from src.conversation.shared_interpretation import Intent, Observation, ShadowSession
+from src.conversation.shared_interpretation import Intent, ObservationBuffer, ShadowSession
 from src.durability.corruption import StateCorruptError
 from src.durability.maintenance import MaintenanceActiveError
 from src.governor.approval_grants import ApprovalCapabilityDisabledError, ApprovalGrantError
@@ -50,6 +50,7 @@ from src.trust.session_activity import (
 from src.usage.provider_usage_store import _estimate_tokens
 from src.utils.local_request_guard import describe_websocket_rebinding_violation
 from src.websocket.execution_receipts import ExecutionReceipt, neutralize_model_receipt_text
+from src.websocket.intent_patterns import is_memory_topic_reply, relative_calendar_day
 from src.websocket.turn_abandon import mark_turn_abandoned
 
 _HEADLINE_SUMMARY_RE = re.compile(
@@ -196,16 +197,6 @@ def pending_confirmation_resolution_action(SessionRouter: Any, raw_text: str) ->
     return ""
 
 
-_RELATIVE_TOMORROW_FOLLOWUP_RE = re.compile(
-    r"^\s*(?:and\s+)?what\s+about\s+tomorrow\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
-_RELATIVE_NEXT_DAY_FOLLOWUP_RE = re.compile(
-    r"^\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?(?:the\s+)?(?:next day|day after that)\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
-
-
 def calendar_relative_followup_action(text: str, session_state: dict[str, Any] | None) -> str:
     """Classify one narrow relative-day follow-up without granting authority.
 
@@ -214,8 +205,9 @@ def calendar_relative_followup_action(text: str, session_state: dict[str, Any] |
     domain the reference is ambiguous; an unavailable calendar fails closed.
     """
     raw = str(text or "")
-    next_day = bool(_RELATIVE_NEXT_DAY_FOLLOWUP_RE.fullmatch(raw))
-    if not next_day and not _RELATIVE_TOMORROW_FOLLOWUP_RE.fullmatch(raw):
+    relative_day = relative_calendar_day(raw)
+    next_day = relative_day == "next_day"
+    if not relative_day:
         return ""
 
     state = dict(session_state or {})
@@ -841,7 +833,7 @@ async def _await_working_context(ws: WebSocket, build, pending: deque[str], max_
 
 
 async def run_websocket_session(
-    ws: WebSocket, deps: Any, *, shadow_observer: Callable[[Observation], None] | None = None,
+    ws: WebSocket, deps: Any, *, shadow_observer: ObservationBuffer | None = None,
 ) -> None:
     """Run Nova's websocket session loop using the assembled runtime module as deps."""
     log = deps.log
@@ -863,7 +855,7 @@ async def run_websocket_session(
     if shadow is not None:
         async def send_chat_done(ws, turn_id=None, usage_meta=None):
             await deps.send_chat_done(ws, turn_id=turn_id, usage_meta=usage_meta)
-            shadow.complete(turn_id)
+            shadow.completion_attempt(turn_id if turn_id is not None else deps.current_ws_turn_id())
     set_current_ws_turn_id = getattr(deps, "set_current_ws_turn_id", None)
     GovernorMediator = deps.GovernorMediator
     is_trial_local_current_info_chat = deps.is_trial_local_current_info_chat
@@ -1815,6 +1807,8 @@ async def run_websocket_session(
                 # status is shown client-side (ABANDON_STATUS_MESSAGE); no response needed.
                 session_state.pop("pending_memory_topic", None)
                 mark_turn_abandoned(session_state, msg.get("turn_id"))
+                if shadow is not None:
+                    shadow.abandon(str(msg.get("turn_id") or "").strip())
                 continue
 
             if msg_type == "synthetic_hosted_chat":
@@ -1883,7 +1877,7 @@ async def run_websocket_session(
 
             if shadow is not None:
                 if silent_widget_refresh:
-                    shadow.turn_id = None
+                    shadow.skip()
                 else:
                     shadow.start(raw_text, incoming_turn_id)
 
@@ -1898,18 +1892,7 @@ async def run_websocket_session(
                     if topic.casefold() in {"cancel", "never mind", "nevermind", "no thanks", "stop"}:
                         await _complete_immediate_turn("Okay, I canceled the memory lookup.", remember_response=False)
                         continue
-                    # Accept a short topic fragment. Explicit questions and commands start a new turn.
-                    if (
-                        0 < len(topic) <= 200
-                        and not re.search(r"[?\r\n]", topic)
-                        and not re.match(
-                            r"^(?:what|when|where|who|why|how|can|could|would|is|are|do|does|"
-                            r"show|open|search|look up|find|research|tell|set|add|delete|forget|"
-                            r"remember|save|list|edit|update|send|draft|schedule|remind)\b",
-                            topic,
-                            re.IGNORECASE,
-                        )
-                    ):
+                    if is_memory_topic_reply(topic):
                         memory_topic_reply = f"memory search {topic}"
             current_activity_origin = activity_origin_for_request(
                 silent_widget_refresh=silent_widget_refresh,
@@ -2656,7 +2639,7 @@ async def run_websocket_session(
 
             if LOCAL_CONVERSATION_SUMMARY_RE.match(text):
                 if shadow is not None:
-                    shadow.mark(Intent.RECAP, presented=True)
+                    shadow.mark(Intent.RECAP, emitted=True)
                 activity_recap = render_session_activity_recap(
                     session_id=trusted_session_id,
                     activity_facts=session_state.get("session_activity_facts") or [],
@@ -4323,6 +4306,8 @@ async def run_websocket_session(
                 session_state,
             )
             if relative_calendar_action == "clarify":
+                if shadow is not None:
+                    shadow.mark(Intent.CLARIFY)
                 await _complete_immediate_turn(
                     "What did you mean for tomorrow — your calendar, the weather, or something else?",
                     remember_response=False,
@@ -4330,6 +4315,8 @@ async def run_websocket_session(
                 )
                 continue
             if relative_calendar_action == "clarify_date":
+                if shadow is not None:
+                    shadow.mark(Intent.CLARIFY)
                 await _complete_immediate_turn(
                     "Which date should I use as the starting point for your calendar?",
                     remember_response=False,
@@ -4349,6 +4336,8 @@ async def run_websocket_session(
                 )
                 continue
             if relative_calendar_action == "unavailable":
+                if shadow is not None:
+                    shadow.mark(Intent.CALENDAR, retain=True)
                 await _complete_immediate_turn(
                     "The active calendar source is unavailable, so I can't verify tomorrow's schedule and won't guess.",
                     remember_response=False,
@@ -4402,7 +4391,7 @@ async def run_websocket_session(
                     session_id,
                 )
                 if shadow is not None:
-                    shadow.mark(Intent.CALENDAR, presented=True)
+                    shadow.mark(Intent.CALENDAR, emitted=True)
                 if calendar_result is None:
                     unavailable_widget = {"type": "calendar", "summary": "Unavailable.", "events": []}
                     if not silent_widget_refresh:
@@ -4662,7 +4651,7 @@ async def run_websocket_session(
             reminder_scope = None if silent_widget_refresh else reminder_read_scope(raw_text)
             if reminder_scope and command_lowered not in SHOW_SCHEDULES_COMMANDS:
                 if shadow is not None:
-                    shadow.mark(Intent.REMINDERS, presented=True)
+                    shadow.mark(Intent.REMINDERS, emitted=True)
                 try:
                     reminders = notification_schedules.list_reminders(reminder_scope)
                 except StateCorruptError:
@@ -4694,7 +4683,7 @@ async def run_websocket_session(
                 continue
             if command_lowered in SHOW_SCHEDULES_COMMANDS or overdue_question:
                 if shadow is not None:
-                    shadow.mark(Intent.REMINDERS, presented=True)
+                    shadow.mark(Intent.REMINDERS, emitted=True)
                 try:
                     snapshot = notification_schedules.summarize()
                     if overdue_question:
@@ -6386,9 +6375,9 @@ async def run_websocket_session(
                     ]
                 if shadow is not None:
                     if capability_id == 57:
-                        shadow.mark(Intent.CALENDAR, presented=True)
+                        shadow.mark(Intent.CALENDAR, emitted=True)
                     elif capability_id == 61 and params.get("action") in {"search", "show", "list", "recent", "overview"}:
-                        shadow.mark(Intent.MEMORY, presented=True)
+                        shadow.mark(Intent.MEMORY, emitted=True)
                     elif capability_id == 16:
                         shadow.mark(Intent.RESEARCH)
                 if capability_id == 61 and action_result.success and isinstance(action_payload, dict):
@@ -6556,7 +6545,7 @@ async def run_websocket_session(
 
             elif isinstance(inv_result, Clarification):
                 if shadow is not None:
-                    shadow.mark(Intent.CLARIFY)
+                    shadow.mark(Intent.CLARIFY, memory_topic=inv_result.expects_memory_topic)
                 if inv_result.expects_memory_topic and not silent_widget_refresh:
                     session_state["pending_memory_topic"] = True
                 await send_chat_message(

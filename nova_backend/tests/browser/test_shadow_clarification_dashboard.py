@@ -2,12 +2,11 @@
 
 import json
 import traceback
-from collections import deque
 
 import anyio
 import pytest
 from fastapi import FastAPI
-from src.conversation.shared_interpretation import Intent
+from src.conversation.shared_interpretation import Intent, ObservationBuffer
 from starlette.testclient import TestClient
 from tests.browser.dashboard_routes import ORIGIN, install_dashboard_routes
 
@@ -32,7 +31,7 @@ def test_shadow_clarifications_render_and_complete(monkeypatch, tmp_path):
 
     attempts = []
     external = []
-    observed = deque(maxlen=16)
+    observed = ObservationBuffer()
 
     def deny(*args, **kwargs):
         attempts.append([frame.name for frame in traceback.extract_stack(limit=12)])
@@ -59,7 +58,7 @@ def test_shadow_clarifications_render_and_complete(monkeypatch, tmp_path):
 
     @app.websocket("/ws")
     async def isolated(ws: brain_server.WebSocket):
-        await run_websocket_session(ws, brain_server, shadow_observer=observed.append)
+        await run_websocket_session(ws, brain_server, shadow_observer=observed)
 
     with playwright.sync_playwright() as driver, driver.chromium.launch(headless=True) as browser:
         for prompts in CASES:
@@ -98,8 +97,8 @@ def test_shadow_clarifications_render_and_complete(monkeypatch, tmp_path):
                             frames = backend.portal.call(receive, turn)
                             assert frames[-1]["turn_id"] == turn
                             if command["text"] == prompts[-1]:
-                                assert observed[-1].turn_id == turn
-                                assert observed[-1].proposed.intent == Intent.CLARIFY
+                                assert observed.snapshot()[-1].turn_id == turn
+                                assert observed.snapshot()[-1].proposed.intent == Intent.CLARIFY
                                 # Render the proposal only in this test adapter, after
                                 # the real handler has completed its authoritative turn.
                                 frames = [
@@ -120,13 +119,14 @@ def test_shadow_clarifications_render_and_complete(monkeypatch, tmp_path):
                     page.goto(ORIGIN)
                     composer = page.locator("#chat-input")
                     replies = page.locator("#chat-log .chat-assistant")
+                    stop = page.locator("#stop-btn")
                     playwright.expect(composer).to_be_visible()
                     for prompt in prompts:
                         count = replies.count()
                         composer.fill(prompt)
                         composer.press("Enter")
                         playwright.expect(replies).to_have_count(count + 1)
-                        playwright.expect(composer).to_be_enabled()
+                        playwright.expect(stop).to_be_hidden()
                     playwright.expect(replies.last).to_contain_text(CLARIFICATION)
                     assert len(sent) == len(set(sent)) == len(prompts)
 

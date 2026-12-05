@@ -1,15 +1,19 @@
 """Bounded, non-authoritative observations of conversational reads."""
 
 import re
+from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 from hashlib import sha256
 from time import perf_counter_ns
-from typing import Callable
 
 from src.conversation.local_conversation_summary import LOCAL_CONVERSATION_SUMMARY_RE
 from src.governor.governor_mediator import MEMORY_RECALL_FRIENDLY_RE, GovernorMediator
-from src.websocket.intent_patterns import reminder_read_scope
+from src.websocket.intent_patterns import (
+    is_memory_topic_reply,
+    relative_calendar_day,
+    reminder_read_scope,
+)
 
 
 class Intent(str, Enum):
@@ -46,17 +50,29 @@ class Decision:
 class Observation:
     turn_id: str
     proposed: Decision
-    actual: Intent
-    presented: ForegroundEvidence | None
+    actual: Intent | None
+    foreground_candidate: ForegroundEvidence | None
     interpretation_ns: int
-    completion_ns: int
+    completion_attempt_ns: int
 
 
-def interpret(raw: str, foreground: ForegroundEvidence | None) -> Decision:
+def interpret(
+    raw: str, foreground: ForegroundEvidence | None, pending_memory: ForegroundEvidence | None = None,
+) -> Decision:
     text = " ".join(raw.casefold().replace("’", "'").split()).rstrip("?!.,")
     if re.match(r"^(?:(?:please|can you|could you) )?(?:delete|forget|remove|change|edit|"
                 r"update|create|add|set|save|cancel|reschedule|send|remind me|remember that)\b", text):
         return Decision(Intent.MUTATION)
+    if relative_calendar_day(raw):
+        if foreground and foreground.intent == Intent.CALENDAR:
+            return Decision(Intent.CALENDAR, foreground)
+        if foreground is None:
+            return Decision(Intent.CLARIFY, clarification=Clarification.REFERENCE)
+        return Decision(Intent.DEFER)
+    topic = raw.rstrip(".!?").strip()
+    if pending_memory and topic.casefold() not in {"never mind", "nevermind", "no thanks", "stop"}:
+        if is_memory_topic_reply(topic):
+            return Decision(Intent.MEMORY, pending_memory)
     if GovernorMediator.is_explicit_memory_topic_recall(text):
         if re.search(r"\b(?:that|it|this)(?: topic)?$", text):
             if foreground and foreground.intent == Intent.MEMORY:
@@ -96,43 +112,79 @@ def correlation_id(turn_id: str) -> str:
     return sha256(turn_id.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
-class ShadowSession:
-    """Observe completed foreground turns without storing their text."""
+class ObservationBuffer:
+    """Local FIFO with fixed retention and no observer callback on the request path."""
 
-    def __init__(self, sink: Callable[[Observation], None]):
-        self.sink = sink
+    def __init__(self) -> None:
+        self._rows: deque[Observation] = deque(maxlen=128)
+
+    def append(self, observation: Observation) -> None:
+        self._rows.append(observation)
+
+    def snapshot(self) -> tuple[Observation, ...]:
+        return tuple(self._rows)
+
+    def clear(self) -> None:
+        self._rows.clear()
+
+
+class ShadowSession:
+    """Observe server completion attempts. They do not attest to client delivery."""
+
+    def __init__(self, buffer: ObservationBuffer):
+        self.buffer = buffer
         self.foreground: ForegroundEvidence | None = None
+        self.pending_memory: ForegroundEvidence | None = None
         self.turn_id: str | None = None
 
-    def start(self, raw: str, turn_id: str) -> None:
+    def skip(self) -> None:
         self.turn_id = None
+
+    def abandon(self, turn_id: str) -> None:
+        key = correlation_id(turn_id)
+        if self.turn_id == key:
+            self.skip()
+        if self.foreground and self.foreground.turn_id == key:
+            self.foreground = None
+        self.pending_memory = None
+
+    def start(self, raw: str, turn_id: str) -> None:
+        self.skip()
+        pending_memory = self.pending_memory
+        self.pending_memory = None
         try:
             self.started = perf_counter_ns()
-            self.proposed = interpret(raw, self.foreground)
+            self.proposed = interpret(raw, self.foreground, pending_memory)
             self.interpretation_ns = perf_counter_ns() - self.started
-            self.actual = Intent.DEFER
-            self.presented: ForegroundEvidence | None = None
+            self.actual: Intent | None = None
+            self.foreground_candidate: ForegroundEvidence | None = None
+            self.memory_topic = False
             self.turn_id = correlation_id(turn_id)
         except Exception:
             self.foreground = None
 
-    def mark(self, intent: Intent, *, presented: bool = False, retain: bool = False) -> None:
+    def mark(
+        self, intent: Intent, *, emitted: bool = False, retain: bool = False, memory_topic: bool = False,
+    ) -> None:
         if self.turn_id is not None:
             self.actual = intent
-            self.presented = self.foreground if retain else (
-                ForegroundEvidence(intent, self.turn_id) if presented else None
+            self.foreground_candidate = self.foreground if retain else (
+                ForegroundEvidence(intent, self.turn_id) if emitted else None
             )
+            self.memory_topic = memory_topic
 
-    def complete(self, turn_id: str | None = None) -> None:
-        if self.turn_id is None or (turn_id is not None and self.turn_id != correlation_id(turn_id)):
+    def completion_attempt(self, turn_id: str) -> None:
+        if self.turn_id is None or self.turn_id != correlation_id(turn_id):
             return
         observation = Observation(
-            self.turn_id, self.proposed, self.actual, self.presented, self.interpretation_ns,
+            self.turn_id, self.proposed, self.actual, self.foreground_candidate, self.interpretation_ns,
             perf_counter_ns() - self.started,
         )
-        self.turn_id = None
-        self.foreground = self.presented
+        if self.memory_topic:
+            self.pending_memory = ForegroundEvidence(Intent.CLARIFY, self.turn_id)
+        self.skip()
+        self.foreground = self.foreground_candidate
         try:
-            self.sink(observation)
+            self.buffer.append(observation)
         except Exception:
             pass

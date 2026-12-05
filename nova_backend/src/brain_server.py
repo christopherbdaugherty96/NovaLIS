@@ -32,6 +32,10 @@ from fastapi.staticfiles import StaticFiles
 _current_ws_turn_id: ContextVar[str] = ContextVar("current_ws_turn_id", default="")
 
 
+def current_ws_turn_id() -> str:
+    return _current_ws_turn_id.get()
+
+
 def set_current_ws_turn_id(turn_id: str):
     return _current_ws_turn_id.set(str(turn_id or "").strip())
 
