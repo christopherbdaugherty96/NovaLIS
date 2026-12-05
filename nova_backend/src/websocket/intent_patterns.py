@@ -514,12 +514,14 @@ GOAL_LIST_RE = re.compile(
 )
 
 
+_REMINDER_SCOPES = "active|upcoming|due|overdue|completed"
 _REMINDER_READ_RE = re.compile(
     r"^(?:(?:do i have|are there|is there) (?:any |my )?"
     r"|(?:show|list|check) (?:me )?(?:my |the )?"
+    rf"|any (?=(?:{_REMINDER_SCOPES}) )"
     r"|what are my )"
-    r"(?:(?P<before>upcoming|due|overdue|completed) )?reminders?"
-    r"(?: (?:(?P<after>upcoming|due|overdue|completed)(?: right now)?"
+    rf"(?:(?P<before>{_REMINDER_SCOPES}) )?reminders?"
+    rf"(?: (?:(?P<after>{_REMINDER_SCOPES})(?: right now)?"
     r"|i (?:should|need to) (?:handle|take care of)))?$",
     re.IGNORECASE,
 )
