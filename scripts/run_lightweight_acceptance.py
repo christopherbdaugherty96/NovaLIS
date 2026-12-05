@@ -20,6 +20,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -408,6 +409,20 @@ def _score(prompt_index: int, response: str) -> str:
     return "PROVISIONAL_KEYWORD_PARTIAL" if response.strip() else "FAIL"
 
 
+async def _watch_runtime_memory(
+    runtime_stop_bytes: int,
+    samples: list[MemorySample] | None = None,
+) -> str:
+    while True:
+        sample = memory_sample()
+        if samples is not None:
+            samples.append(sample)
+        safe, reason = runtime_safe(sample, minimum_available_bytes=runtime_stop_bytes)
+        if not safe:
+            return reason
+        await asyncio.sleep(0.1)
+
+
 async def _run_turn(
     ws: Any,
     prompt: str,
@@ -421,20 +436,10 @@ async def _run_turn(
     messages: list[str] = []
     first_chat: float | None = None
 
-    async def monitor() -> str:
-        while True:
-            sample = memory_sample()
-            samples.append(sample)
-            safe, reason = runtime_safe(
-                sample,
-                minimum_available_bytes=runtime_stop_bytes,
-            )
-            if not safe:
-                return reason
-            await asyncio.sleep(0.1)
-
     async def receive_turn() -> None:
         nonlocal first_chat
+        if monitor_task.done():
+            return
         turn_id = f"ui-turn-{time.time_ns() // 1000}-{prompt_index + 1}"
         await ws.send(json.dumps({"text": prompt, "channel": "text", "turn_id": turn_id}))
         while True:
@@ -453,7 +458,7 @@ async def _run_turn(
             elif kind == "chat_done":
                 break
 
-    monitor_task = asyncio.create_task(monitor())
+    monitor_task = asyncio.create_task(_watch_runtime_memory(runtime_stop_bytes, samples))
     receive_task = asyncio.create_task(receive_turn())
     started = time.perf_counter()
     try:
@@ -514,8 +519,33 @@ async def _run_conversation(
 ) -> tuple[list[TurnResult], str]:
     turns: list[TurnResult] = []
     stop_reason = "complete"
-    async with websockets.connect("ws://127.0.0.1:8000/ws", **_websocket_options()) as ws:
-        await _wait_for_session_ready(ws)
+    async with AsyncExitStack() as socket_scope:
+        async def connect_and_wait() -> Any:
+            if monitor.done():
+                return None
+            ws = await socket_scope.enter_async_context(
+                websockets.connect("ws://127.0.0.1:8000/ws", **_websocket_options())
+            )
+            await _wait_for_session_ready(ws)
+            return ws
+
+        monitor = asyncio.create_task(_watch_runtime_memory(runtime_stop_bytes))
+        startup = asyncio.create_task(connect_and_wait())
+        try:
+            done, _ = await asyncio.wait({monitor, startup}, return_when=asyncio.FIRST_COMPLETED)
+            if monitor in done:
+                return turns, f"RuntimeSafetyStop: {monitor.result()}"
+            ws = startup.result()
+        finally:
+            for task in (monitor, startup):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(monitor, startup, return_exceptions=True)
+
+        safe, reason = runtime_safe(memory_sample(), minimum_available_bytes=runtime_stop_bytes)
+        if not safe:
+            return turns, f"RuntimeSafetyStop: {reason}"
+
         prompts = (MINIMAL_PROMPT, *CONTEXT_PROMPTS)
         for index, prompt in enumerate(prompts):
             if index == 0:

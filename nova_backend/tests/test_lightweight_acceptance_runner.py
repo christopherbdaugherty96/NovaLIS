@@ -651,3 +651,81 @@ async def test_turn_ignores_greeting_hydration_and_unrelated_turn(monkeypatch) -
     )
     assert result.response == "RAM and storage"
     assert result.error is None
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["handshake", "readiness", "readiness_boundary", "success"])
+async def test_startup_memory_watchdog(monkeypatch, phase) -> None:
+    startup_blocked = asyncio.Event()
+    readiness_complete = False
+    cancelled: list[str] = []
+    closed: list[bool] = []
+    sent: list[str] = []
+    workload_started: list[bool] = []
+
+    def sample():
+        unsafe = (
+            phase in {"handshake", "readiness"} and startup_blocked.is_set()
+            or phase == "readiness_boundary" and readiness_complete
+        )
+        available = 384 * 1024**2 if unsafe else 4 * 1024**3
+        return MODULE.MemorySample(available, 50.0, None, None)
+
+    async def block_startup():
+        startup_blocked.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(phase)
+            raise
+
+    class Socket:
+        def __init__(self):
+            self.frames = [
+                {"type": "chat", "message": "Startup greeting"},
+                {"type": "chat_done"},
+            ]
+
+        async def send(self, payload):
+            turn_id = json.loads(payload)["turn_id"]
+            sent.append(turn_id)
+            self.frames.extend([
+                {"type": "chat", "message": "RAM and storage", "turn_id": turn_id},
+                {"type": "chat_done", "turn_id": turn_id},
+            ])
+
+        async def recv(self):
+            nonlocal readiness_complete
+            if phase == "readiness":
+                await block_startup()
+            frame = self.frames.pop(0)
+            if frame == {"type": "chat_done"}:
+                readiness_complete = True
+            return json.dumps(frame)
+
+    class Connect:
+        async def __aenter__(self):
+            if phase == "handshake":
+                await block_startup()
+            return Socket()
+
+        async def __aexit__(self, *_):
+            closed.append(True)
+
+    def cancel_prompt():
+        raise AssertionError("No active prompt should need cancellation")
+
+    monkeypatch.setattr(MODULE, "memory_sample", sample)
+    monkeypatch.setattr(MODULE.websockets, "connect", lambda *_args, **_kwargs: Connect())
+    turns, reason = await asyncio.wait_for(
+        MODULE._run_conversation(1.0, 512 * 1024**2, cancel_prompt, lambda: workload_started.append(True)),
+        timeout=2.0,
+    )
+    if phase == "success":
+        assert reason == "complete"
+        assert len(turns) == len(set(sent)) == 6
+        assert workload_started == [True]
+    else:
+        assert reason == "RuntimeSafetyStop: available_physical_memory_below_runtime_stop"
+        assert turns == sent == workload_started == []
+    assert cancelled == ([phase] if phase in {"handshake", "readiness"} else [])
+    assert closed == ([] if phase == "handshake" else [True])
