@@ -4329,10 +4329,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 )
                 continue
 
+            from src.governor.governor_mediator import normalize_intent_apostrophes
+
             calendar_command = (
                 "what do i have tomorrow"
                 if relative_calendar_action == "tomorrow"
-                else lowered
+                else normalize_intent_apostrophes(lowered)
             )
             if relative_calendar_action.startswith("calendar on "):
                 calendar_command = relative_calendar_action
@@ -4604,6 +4606,45 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 )
                 await send_tone_profile_widget(ws, session_state, snapshot=snapshot)
                 await send_chat_done(ws)
+                continue
+
+            from src.websocket.intent_patterns import GOAL_LIST_RE, reminder_read_scope
+
+            if not silent_widget_refresh and GOAL_LIST_RE.fullmatch(command_lowered):
+                try:
+                    from src.goals.goal_store import goal_store
+
+                    goals = goal_store.list_goals()
+                except (StateCorruptError, OSError):
+                    message = "I can't read your goals right now."
+                else:
+                    if goals:
+                        rows = "\n".join(
+                            f"- {goal.get('title') or 'Untitled goal'} ({goal.get('status') or 'unknown status'})"
+                            for goal in goals[:10]
+                        )
+                        summary = f"Showing {min(len(goals), 10)} of {len(goals)} goals."
+                        message = f"{summary}\n{rows}"
+                    else:
+                        message = "No goals yet."
+                await _complete_immediate_turn(message, remember_response=False, tone_domain="system")
+                continue
+
+            reminder_scope = None if silent_widget_refresh else reminder_read_scope(raw_text)
+            if reminder_scope and command_lowered not in SHOW_SCHEDULES_COMMANDS:
+                try:
+                    reminders = notification_schedules.list_reminders(reminder_scope)
+                except StateCorruptError:
+                    message = "I can't read your reminders right now."
+                else:
+                    session_state["last_reminder_list_turn"] = session_state["user_message_seq"]
+                    if reminders:
+                        titles = "\n".join(f"- {row['title']}" for row in reminders[:10])
+                        label = "reminder" if len(reminders) == 1 else "reminders"
+                        message = f"{len(reminders)} {reminder_scope} {label}:\n{titles}"
+                    else:
+                        message = f"No {reminder_scope} reminders."
+                await _complete_immediate_turn(message, remember_response=False, tone_domain="system")
                 continue
 
             overdue_question = not silent_widget_refresh and bool(re.fullmatch(

@@ -172,6 +172,28 @@ class NotificationScheduleStore:
             ]
         return sorted(due, key=lambda row: str(row.get("next_run_at") or ""))
 
+    def list_reminders(self, scope: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
+        current = (now or _utc_now()).astimezone(timezone.utc)
+        with self._lock:
+            schedules = self._read_state()["schedules"]
+        reminders = []
+        for item in schedules:
+            if item.get("kind") != "reminder":
+                continue
+            row = self._serialize_schedule(item, now=current)
+            due_at = _from_iso(row["next_run_at"])
+            completed = self._completed_one_time_occurrence(item)
+            include = (
+                (scope == "completed" and completed)
+                or (scope == "active" and row["active"])
+                or (scope == "upcoming" and row["active"] and due_at is not None and due_at > current)
+                or (scope == "due" and row["due"])
+                or (scope == "overdue" and row["due"] and due_at is not None and due_at < current)
+            )
+            if include:
+                reminders.append(row)
+        return sorted(reminders, key=lambda row: row["next_run_at"])
+
     def read_schedules(
         self,
         *,

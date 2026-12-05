@@ -1297,3 +1297,86 @@ def test_memory_overview_source_cites_displayed_records(monkeypatch, tmp_path, s
     else:
         assert "no saved records to cite" in source_reply
         assert "MEM-" not in source_reply
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Do I have any reminders I should handle?", "active"),
+    ("Are there any reminders I need to take care of?", "active"),
+    ("Do I have any upcoming reminders?", "upcoming"),
+    ("Are there any reminders due right now?", "due"),
+    ("Show my overdue reminders", "overdue"),
+    ("List my completed reminders", "completed"),
+    ("Delete my completed reminders", None),
+    ("What should I do about my reminders?", None),
+])
+def test_read_only_reminder_intent(question, expected):
+    from src.websocket.intent_patterns import reminder_read_scope
+
+    assert reminder_read_scope(question) == expected
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2018", "\u2019", "\u02bc"])
+def test_calendar_intent_accepts_typographic_apostrophes(apostrophe):
+    from src.governor.governor_mediator import GovernorMediator
+
+    result = GovernorMediator.parse_governed_invocation(f"What{apostrophe}s on my calendar tomorrow?")
+    assert result.capability_id == 57
+    assert result.params["scope"] == "tomorrow"
+
+
+def test_calendar_matching_does_not_normalize_memory_payload():
+    from src.governor.governor_mediator import GovernorMediator
+
+    result = GovernorMediator.parse_governed_invocation("memory save Test: Chris’s umbrella")
+    assert result.capability_id == 61
+    assert "Chris’s umbrella" in result.params.values()
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    ("available", "Review practice exam (planning)"),
+    ("empty", "No goals yet."),
+    ("unavailable", "I can't read your goals right now."),
+])
+def test_goal_list_chat_reads_dashboard_store(monkeypatch, tmp_path, status, expected):
+    from src.durability.corruption import StateCorruptError
+    from src.goals.goal_store import GoalStore
+
+    store = GoalStore(tmp_path / "goals.json")
+    if status == "available":
+        store.create_goal({"title": "Review practice exam"})
+
+    def read_unavailable():
+        raise StateCorruptError("goals", tmp_path / "goals.json", "fixture")
+
+    if status == "unavailable":
+        monkeypatch.setattr(store, "list_goals", read_unavailable)
+    monkeypatch.setattr("src.goals.goal_store.goal_store", store)
+    ws = _ScriptedWebSocket([{"type": "chat", "text": "What goals am I tracking?"}])
+    with patch("src.skills.general_chat.generate_chat", side_effect=AssertionError("model should not run")):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+    assert any(expected in reply for reply in _chat_messages(ws))
+
+
+def test_reminder_status_reads_keep_completed_out_of_due(tmp_path):
+    from datetime import timedelta, timezone
+
+    from src.tasks.notification_schedule_store import NotificationScheduleStore
+
+    now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    store = NotificationScheduleStore(tmp_path / "schedules.json")
+    for title, offset in (("overdue", -2), ("due", 0), ("upcoming", 1), ("completed", -1)):
+        row = store.create_schedule(
+            kind="reminder", title=title, body="Fictional", recurrence="once",
+            next_run_at=now + timedelta(minutes=offset),
+        )
+        if title == "completed":
+            store.record_delivery_outcome(row["id"], outcome="delivered", now=now, surfaced=True)
+
+    for scope, expected in {
+        "active": {"overdue", "due", "upcoming"},
+        "due": {"overdue", "due"},
+        "overdue": {"overdue"},
+        "upcoming": {"upcoming"},
+        "completed": {"completed"},
+    }.items():
+        assert {row["title"] for row in store.list_reminders(scope, now=now)} == expected

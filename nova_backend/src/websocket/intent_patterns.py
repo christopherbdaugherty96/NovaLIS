@@ -507,6 +507,34 @@ TONE_RESET_RE = re.compile(r"^\s*tone\s+reset(?:\s+(?P<body>.+?))?\s*$", re.IGNO
 # -------------------------------------------------
 # Notification / schedule patterns
 # -------------------------------------------------
+GOAL_LIST_RE = re.compile(
+    r"^(?:(?:show|list|view) (?:me )?(?:my |the )?goals|"
+    r"what goals (?:am i tracking|do i have)|what are my (?:tracked )?goals)$",
+    re.IGNORECASE,
+)
+
+
+_REMINDER_READ_RE = re.compile(
+    r"^(?:(?:do i have|are there|is there) (?:any |my )?"
+    r"|(?:show|list|check) (?:me )?(?:my |the )?"
+    r"|what are my )"
+    r"(?:(?P<before>upcoming|due|overdue|completed) )?reminders?"
+    r"(?: (?:(?P<after>upcoming|due|overdue|completed)(?: right now)?"
+    r"|i (?:should|need to) (?:handle|take care of)))?$",
+    re.IGNORECASE,
+)
+
+
+def reminder_read_scope(text: str) -> str | None:
+    match = _REMINDER_READ_RE.fullmatch(" ".join(text.strip().rstrip(".?!").split()))
+    if not match:
+        return None
+    before, after = match.group("before"), match.group("after")
+    if before and after and before.lower() != after.lower():
+        return None
+    return (before or after or "active").lower()
+
+
 SHOW_SCHEDULES_COMMANDS = {
     "are there any reminders",
     "are there any reminders today",

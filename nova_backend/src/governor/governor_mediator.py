@@ -157,6 +157,11 @@ def _platform_supports_media_action(action: str) -> bool:
     return platform.system() in {"Linux", "Darwin", "Windows"}
 
 
+def normalize_intent_apostrophes(text: str) -> str:
+    """Normalize apostrophes in a matching copy, leaving request content intact."""
+    return text.translate(str.maketrans({"‘": "'", "’": "'", "ʼ": "'"}))
+
+
 def _normalize_spoken_request(text: str) -> str:
     normalized = re.sub(
         r"^\s*(?:hey|hi|okay|ok)[\s,.\-!?:;]*nova\b[\s,.\-!?:;]*",
@@ -1267,8 +1272,9 @@ class GovernorMediator:
         calendar_date = re.fullmatch(r"calendar on (\d{4}-\d{2}-\d{2})", t, re.IGNORECASE)
         if calendar_date:
             return _invocation_if_enabled(57, {"scope": "date", "date": calendar_date.group(1)})
-        if CALENDAR_RE.match(t):
-            return _invocation_if_enabled(57, {"scope": _calendar_scope_from_text(t)})
+        calendar_text = normalize_intent_apostrophes(t)
+        if CALENDAR_RE.match(calendar_text):
+            return _invocation_if_enabled(57, {"scope": _calendar_scope_from_text(calendar_text)})
 
         if (
             str(os.getenv("NOVA_RUNTIME_PROFILE") or "").strip().lower() == "trial"
