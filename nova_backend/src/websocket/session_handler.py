@@ -15,6 +15,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from src.conversation.brief_followup_grounding import (
     active_news_surface_clusters,
+    answer_first_foreground_calendar_event,
     answer_grounded_brief_followup,
     is_discussion_shaped_brief_followup,
     is_explicit_news_reference_action,
@@ -1902,6 +1903,12 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
             )
 
             if not silent_widget_refresh:
+                preceding_calendar = session_state.pop("foreground_calendar", None)
+                first_event_answer = answer_first_foreground_calendar_event(raw_text, preceding_calendar)
+                if first_event_answer is not None:
+                    session_state["foreground_calendar"] = preceding_calendar
+                    await _complete_immediate_turn(first_event_answer, remember_response=False, tone_domain="daily")
+                    continue
                 previous_source = session_state.pop("foreground_answer_source", None)
                 source_question = re.sub(r"\s+", " ", raw_text).rstrip(".?!")
                 if _ANSWER_SOURCE_QUESTION_RE.fullmatch(source_question):

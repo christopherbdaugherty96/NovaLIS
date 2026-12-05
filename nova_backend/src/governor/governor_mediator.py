@@ -11,6 +11,8 @@ from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
+from src.conversation.local_conversation_summary import LOCAL_CONVERSATION_SUMMARY_RE
+
 if TYPE_CHECKING:
     from src.actions.action_result import ActionResult
     from src.governor.governor import Governor
@@ -381,7 +383,7 @@ NEWS_RE = re.compile(
     re.IGNORECASE,
 )
 CALENDAR_RE = re.compile(
-    r"^\s*(?:calendar|calendar tomorrow|calendar update|agenda|schedule|my calendar|show my calendar|my schedule|show my schedule|what do i have today|what do i have tomorrow|what(?:'s| is) on today|what(?:'s| is) on tomorrow|todays schedule|today's schedule|tomorrows schedule|tomorrow's schedule|todays calendar|today's calendar|tomorrows calendar|tomorrow's calendar|upcoming schedule|upcoming calendar|upcoming events|show upcoming events|coming up|what(?:'s| is) coming up|my upcoming schedule|this week|this week(?:'s)? schedule|this week(?:'s)? calendar|agenda (?:for )?today|agenda (?:for )?tomorrow|what(?:'?s| is) on (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?|what(?:'?s| is) (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?|what(?:'?s| is) on (?:today'?s?|tomorrow'?s?) (?:calendar|schedule)|is there anything on (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?|are there any (?:appointments?|events?) on (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?)\s*$",
+    r"^\s*(?:calendar|calendar tomorrow|calendar update|agenda|schedule|my calendar|show my calendar|my schedule|show my schedule|what\s+do\s+i\s+have(?:\s+(?:going\s+on|planned|scheduled))?\s+(?:today|tomorrow)|what(?:'s| is) on today|what(?:'s| is) on tomorrow|todays schedule|today's schedule|tomorrows schedule|tomorrow's schedule|todays calendar|today's calendar|tomorrows calendar|tomorrow's calendar|upcoming schedule|upcoming calendar|upcoming events|show upcoming events|coming up|what(?:'s| is) coming up|my upcoming schedule|this week|this week(?:'s)? schedule|this week(?:'s)? calendar|agenda (?:for )?today|agenda (?:for )?tomorrow|what(?:'?s| is) on (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?|what(?:'?s| is) (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?|what(?:'?s| is) on (?:today'?s?|tomorrow'?s?) (?:calendar|schedule)|is there anything on (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?|are there any (?:appointments?|events?) on (?:my |the )?(?:calendar|schedule)(?: (?:today|tomorrow|this week))?)\s*$",
     re.IGNORECASE,
 )
 
@@ -1208,7 +1210,7 @@ class GovernorMediator:
         # not a web-research query. Keep it out of capability 48 entirely and
         # cancel any stale search clarification so later private text cannot be
         # consumed as that earlier search's query.
-        if INLINE_PASTED_SUMMARY_RE.match(t):
+        if INLINE_PASTED_SUMMARY_RE.match(t) or LOCAL_CONVERSATION_SUMMARY_RE.match(t):
             _pop_pending_clarification(session_id)
             return None
 

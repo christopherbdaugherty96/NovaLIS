@@ -4,6 +4,13 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+LOCAL_CONVERSATION_SUMMARY_RE = re.compile(
+    r"^\s*(?:(?:can|could|would)\s+you\s+)?(?:summari[sz]e|recap|sum\s+up)\s+"
+    r"(?:our\s+(?:discussion|conversation)(?:\s+so\s+far)?"
+    r"|(?:everything|what)\s+we\s+(?:just\s+)?discussed)\s*[?!.]*\s*$",
+    re.IGNORECASE,
+)
+
 _EMPTY_ACTIVITY_PREFIX = "I do not have correlated action evidence"
 
 
