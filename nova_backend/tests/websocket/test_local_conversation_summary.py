@@ -196,7 +196,8 @@ def test_personal_schedule_and_recap_never_enter_external_research(monkeypatch, 
     from src.llm import llm_gateway
 
     monkeypatch.setattr(llm_gateway.llm_manager, "inference_blocked", True)
-    monkeypatch.setattr(llm_gateway.llm_manager, "health_check", lambda: False)
+    # Diagnostics imports the current instance after tests that reload the model module.
+    monkeypatch.setattr("src.llm.llm_manager.llm_manager.health_check", lambda: False)
     attempts = []
     invocations = []
 

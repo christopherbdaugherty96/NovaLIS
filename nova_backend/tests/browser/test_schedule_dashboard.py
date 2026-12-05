@@ -37,7 +37,7 @@ def test_dashboard_preserves_schedule_across_two_followups(monkeypatch, tmp_path
     monkeypatch.setattr("src.llm.model_network_mediator.ModelNetworkMediator.request_stream", deny_io)
     monkeypatch.setattr("src.skills.general_chat.generate_chat", deny_io)
     monkeypatch.setattr(llm_gateway.llm_manager, "inference_blocked", True)
-    monkeypatch.setattr(llm_gateway.llm_manager, "health_check", lambda: False)
+    monkeypatch.setattr("src.llm.llm_manager.llm_manager.health_check", lambda: False)
 
     calendar_reads = []
     project = daily_loop.compose_daily_loop_projection
