@@ -4640,7 +4640,8 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                     session_state["last_reminder_list_turn"] = session_state["user_message_seq"]
                     if reminders:
                         titles = "\n".join(f"- {row['title']}" for row in reminders[:10])
-                        message = f"{len(reminders)} {reminder_scope} reminders:\n{titles}"
+                        label = "reminder" if len(reminders) == 1 else "reminders"
+                        message = f"{len(reminders)} {reminder_scope} {label}:\n{titles}"
                     else:
                         message = f"No {reminder_scope} reminders."
                 await _complete_immediate_turn(message, remember_response=False, tone_domain="system")
