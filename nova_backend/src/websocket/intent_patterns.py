@@ -507,6 +507,13 @@ TONE_RESET_RE = re.compile(r"^\s*tone\s+reset(?:\s+(?P<body>.+?))?\s*$", re.IGNO
 # -------------------------------------------------
 # Notification / schedule patterns
 # -------------------------------------------------
+GOAL_LIST_RE = re.compile(
+    r"^(?:(?:show|list|view) (?:me )?(?:my |the )?goals|"
+    r"what goals (?:am i tracking|do i have)|what are my (?:tracked )?goals)$",
+    re.IGNORECASE,
+)
+
+
 _REMINDER_READ_RE = re.compile(
     r"^(?:(?:do i have|are there|is there) (?:any |my )?"
     r"|(?:show|list|check) (?:me )?(?:my |the )?"

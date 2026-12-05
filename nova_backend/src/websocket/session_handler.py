@@ -4608,7 +4608,27 @@ async def run_websocket_session(ws: WebSocket, deps: Any) -> None:
                 await send_chat_done(ws)
                 continue
 
-            from src.websocket.intent_patterns import reminder_read_scope
+            from src.websocket.intent_patterns import GOAL_LIST_RE, reminder_read_scope
+
+            if not silent_widget_refresh and GOAL_LIST_RE.fullmatch(command_lowered):
+                try:
+                    from src.goals.goal_store import goal_store
+
+                    goals = goal_store.list_goals()
+                except (StateCorruptError, OSError):
+                    message = "I can't read your goals right now."
+                else:
+                    if goals:
+                        rows = "\n".join(
+                            f"- {goal.get('title') or 'Untitled goal'} ({goal.get('status') or 'unknown status'})"
+                            for goal in goals[:10]
+                        )
+                        summary = f"Showing {min(len(goals), 10)} of {len(goals)} goals."
+                        message = f"{summary}\n{rows}"
+                    else:
+                        message = "No goals yet."
+                await _complete_immediate_turn(message, remember_response=False, tone_domain="system")
+                continue
 
             reminder_scope = None if silent_widget_refresh else reminder_read_scope(raw_text)
             if reminder_scope and command_lowered not in SHOW_SCHEDULES_COMMANDS:
