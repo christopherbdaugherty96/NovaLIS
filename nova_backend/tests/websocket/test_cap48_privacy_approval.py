@@ -168,7 +168,8 @@ def test_cap48_approval_uses_exact_disclosed_operation(monkeypatch):
     assert any("Report ready." in message for message in _chat_messages(ws))
 
 
-def test_cap48_approved_result_preserves_search_widget_and_source_followup(monkeypatch):
+@pytest.mark.parametrize("shorten", [False, True])
+def test_cap48_approved_result_preserves_search_widget_and_source_followup(monkeypatch, shorten):
     _disable_session_gate(monkeypatch)
     monkeypatch.delenv("BRAVE_API_KEY", raising=False)
 
@@ -199,13 +200,16 @@ def test_cap48_approved_result_preserves_search_widget_and_source_followup(monke
         )
 
     monkeypatch.setattr(brain_server, "invoke_governed_capability", _invoke)
-    ws = _ScriptedWebSocket(["research AI regulation trends", "yes", "show sources"])
+    prompts = ["research AI regulation trends", "yes"]
+    if shorten:
+        prompts.append("Summarize your last response")
+    ws = _ScriptedWebSocket([*prompts, "show sources"])
     with patch("src.skills.general_chat.generate_chat", side_effect=AssertionError("model should not run")):
         asyncio.run(brain_server.websocket_endpoint(ws))
 
     assert any(message.get("type") == "search" for message in ws.sent_messages)
     assert any(message.get("type") == "token_budget_update" for message in ws.sent_messages)
-    assert any("approved.example" in message for message in _chat_messages(ws))
+    assert "approved.example" in _chat_messages(ws)[-1]
 
 
 def test_cap48_voice_approval_speaks_the_approved_report(monkeypatch):

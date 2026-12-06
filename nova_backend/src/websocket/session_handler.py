@@ -9,7 +9,7 @@ import uuid
 from collections import deque
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -17,6 +17,7 @@ from src.conversation.brief_followup_grounding import (
     active_news_surface_clusters,
     answer_first_foreground_calendar_event,
     answer_grounded_brief_followup,
+    grounded_brief_followup_domain,
     is_discussion_shaped_brief_followup,
     is_explicit_news_reference_action,
     retire_unrelated_news_focus,
@@ -404,19 +405,52 @@ def _normalized_memory_reference(value: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).split())
 
 
+_SOURCE_DOMAIN = r"memory|calendar|weather|news|reminders?|research|awareness brief"
+_SOURCE_REFERENCE = rf"(?:that|this|it|(?:your )?last (?:response|answer)|(?:that|this|the) (?:answer|result|information|(?:(?:earlier|previous) )?(?:{_SOURCE_DOMAIN}))|MEM-[A-Za-z0-9_-]+)"
 _ANSWER_SOURCE_QUESTION_RE = re.compile(
-    r"^(?:where (?:did|does) (?:that|this|it)(?: (?:information|answer|result))? come from|"
-    r"what (?:is|was) the (?:source|evidence)(?: for (?:that|this|it|"
-    r"(?:that|this|the) (?:answer|result|information|memory|calendar|weather|news|brief)|MEM-[A-Za-z0-9_-]+))?)$",
+    rf"(?:where (?:did|does) {_SOURCE_REFERENCE} come from|"
+    rf"where(?: did|['’]d) you (?:get|find) {_SOURCE_REFERENCE}|"
+    rf"(?:(?:show|list)(?: me)? |what (?:is|are|was|were) (?:the )?)?(?:sources?|evidence)"
+    rf"(?: for {_SOURCE_REFERENCE})?)",
     re.IGNORECASE,
 )
+_SOURCE_DOMAIN_RE = re.compile(rf"\b(?:{_SOURCE_DOMAIN})\b", re.IGNORECASE)
+_MISSING_ANSWER_EVIDENCE = "I don't have source evidence for that answer. Which answer or saved memory record did you mean?"
+
+
+def _remember_answer_source(
+    session_state: dict[str, Any], domain: str, source: str, *, response: str | None = None,
+) -> None:
+    session_state["foreground_answer_source"] = (domain, source, response)
+    # One foreground snapshot per supported domain, available only by explicit reference.
+    session_state.setdefault("historical_answer_sources", {})[domain] = source
 
 
 def _remember_grounded_source(session_state: dict[str, Any], domain: str) -> None:
     # Resolve evidence while the foreground widget is current, before any silent hydration.
-    source = answer_grounded_brief_followup("Where did that information come from?", session_state)
+    if domain == "calendar":
+        widget = session_state.get("brief_calendar") or {}
+        label = widget.get("source_label")
+        if label:
+            _remember_answer_source(session_state, domain, f"Calendar source: {label}.")
+            return
+    source = answer_grounded_brief_followup("Where did that information come from?", session_state, domain=domain)
     if source:
-        session_state["foreground_answer_source"] = (domain, source)
+        _remember_answer_source(session_state, domain, source)
+
+
+def _research_answer_source(payload: dict[str, Any], extract_sources: Callable[[list[dict]], list[str]]) -> str:
+    sources = payload.get("sources")
+    if isinstance(sources, list) and sources:
+        labels = [str(source) for source in sources[:10]]
+    else:
+        widget = payload.get("widget")
+        data = widget.get("data") if isinstance(widget, dict) else None
+        results = data.get("results") if isinstance(data, dict) else None
+        labels = extract_sources(results) if isinstance(results, list) else []
+    if not labels:
+        return "The research result has no citation sources to show."
+    return "Research sources:\n" + "\n".join(f"{index}. {source}" for index, source in enumerate(labels, 1))
 
 
 def _memory_answer_source(payload: dict[str, Any], action: str) -> str:
@@ -1899,6 +1933,7 @@ async def run_websocket_session(
                 command_text=raw_text,
             )
 
+            previous_source = None
             if not silent_widget_refresh:
                 preceding_calendar = session_state.pop("foreground_calendar", None)
                 first_event_answer = answer_first_foreground_calendar_event(raw_text, preceding_calendar)
@@ -1909,27 +1944,31 @@ async def run_websocket_session(
                     await _complete_immediate_turn(first_event_answer, remember_response=False, tone_domain="daily")
                     continue
                 previous_source = session_state.pop("foreground_answer_source", None)
-                source_question = re.sub(r"\s+", " ", raw_text).rstrip(".?!")
+                source_question = " ".join(raw_text.split()).rstrip(".?!")
                 if _ANSWER_SOURCE_QUESTION_RE.fullmatch(source_question):
                     named_record = re.search(r"\bMEM-[A-Za-z0-9_-]+\b", source_question, re.IGNORECASE)
                     if named_record:
-                        # Resolve explicit IDs through the existing governed read.
+                        # Explicit records still go through the existing governed read.
                         memory_topic_reply = f"memory show {named_record.group(0)}"
                     else:
-                        requested_domain = next(
-                            (domain for domain in ("memory", "calendar", "weather", "news") if re.search(
-                                rf"\b{domain}\b", source_question, re.IGNORECASE
-                            )),
-                            None,
-                        )
-                        if previous_source and (requested_domain is None or requested_domain == previous_source[0]):
-                            session_state["foreground_answer_source"] = previous_source
+                        domain_match = _SOURCE_DOMAIN_RE.search(source_question)
+                        domain = domain_match[0].lower() if domain_match else None
+                        if domain in {"reminder", "awareness brief"}:
+                            domain = {"reminder": "reminders", "awareness brief": "awareness_brief"}[domain]
+                        provenance = None
+                        if previous_source and (domain is None or domain == previous_source[0]):
                             provenance = previous_source[1]
-                            if shadow is not None:
-                                shadow.mark(Intent.DEFER, retain=True)
-                        else:
-                            provenance = "Which answer or saved memory record would you like the source for?"
-                        await _complete_immediate_turn(provenance, remember_response=False)
+                        elif domain:
+                            provenance = session_state.get("historical_answer_sources", {}).get(domain)
+                        # A provenance lookup is not a new subject and must not activate
+                        # historical citations as the owner of subsequent generic references.
+                        if previous_source:
+                            session_state["foreground_answer_source"] = previous_source
+                        if preceding_calendar is not None:
+                            session_state["foreground_calendar"] = preceding_calendar
+                        if shadow is not None:
+                            shadow.mark(Intent.DEFER, retain=True)
+                        await _complete_immediate_turn(provenance or _MISSING_ANSWER_EVIDENCE, remember_response=False)
                         continue
 
             from src.conversation.personal_operations_followup import (
@@ -2056,6 +2095,12 @@ async def run_websocket_session(
                     outgoing_message = _structure_long_message(action_message)
                     if outgoing_message:
                         session_state["last_response"] = outgoing_message
+                    if capability_id == 48 and not silent_widget_refresh:
+                        _remember_answer_source(
+                            session_state, "research",
+                            _research_answer_source(action_payload if action_result.success else {}, _extract_sources_from_results),
+                            response=outgoing_message.strip(),
+                        )
                     await send_chat_message(ws, outgoing_message)
                     await send_chat_done(ws)
                     if (
@@ -2986,8 +3031,11 @@ async def run_websocket_session(
                     session_state["last_response"] = message
                     await send_chat_message(ws, message, tone_domain="daily")
                 store_brief_widget(session_state, "news", news_widget, set_focus=not silent_widget_refresh)
-                if not silent_widget_refresh and items and news_widget["status"] in {"ok", "partial"}:
-                    _remember_grounded_source(session_state, "news")
+                if not silent_widget_refresh:
+                    if items and news_widget["status"] in {"ok", "partial"}:
+                        _remember_grounded_source(session_state, "news")
+                    else:
+                        _remember_answer_source(session_state, "news", "The news result supplied no articles to cite.")
                 session_state["last_sources"] = _extract_sources_from_results(items)
                 session_state["last_source_links"] = _extract_source_links(items)
                 await ws_send(ws, news_widget)
@@ -3012,6 +3060,8 @@ async def run_websocket_session(
                     command_text,
                     session_id,
                 )
+                if not silent_widget_refresh and (weather_result is None or not weather_result.success):
+                    _remember_answer_source(session_state, "weather", "Weather was unavailable. I have no forecast source to cite.")
                 if weather_result is None:
                     fallback_weather_widget = {
                         "type": "weather",
@@ -4157,29 +4207,6 @@ async def run_websocket_session(
                 continue
 
             if lowered in {
-                "show sources",
-                "show sources for your last response",
-                "sources",
-                "where did you get that",
-                "where did you get that?",
-                "where'd you get that",
-                "where'd you get that?",
-            }:
-                last_sources = list(session_state.get("last_sources") or [])
-                if not last_sources:
-                    await send_chat_message(
-                        ws,
-                        "I don't have citation sources for the last response. "
-                        "Use a governed web search or news request, then ask for sources.",
-                    )
-                else:
-                    lines = ["Sources for last response:"]
-                    lines.extend(f"{i + 1}. {src}" for i, src in enumerate(last_sources))
-                    await send_chat_message(ws, "\n".join(lines))
-                await send_chat_done(ws)
-                continue
-
-            if lowered in {
                 "shorter",
                 "shorter version",
                 "make that shorter",
@@ -4195,6 +4222,9 @@ async def run_websocket_session(
                 else:
                     short = _make_shorter_followup(prior)
                     session_state["last_response"] = short
+                    if previous_source and previous_source[2] == prior:
+                        domain, source, _ = previous_source
+                        _remember_answer_source(session_state, domain, source, response=short.strip())
                     await send_chat_message(ws, short)
                 await send_chat_done(ws)
                 continue
@@ -4392,6 +4422,8 @@ async def run_websocket_session(
                 )
                 if shadow is not None:
                     shadow.mark(Intent.CALENDAR, emitted=True)
+                if not silent_widget_refresh and (calendar_result is None or not calendar_result.success):
+                    _remember_answer_source(session_state, "calendar", "The calendar was unavailable. I have no calendar evidence to cite.")
                 if calendar_result is None:
                     unavailable_widget = {"type": "calendar", "summary": "Unavailable.", "events": []}
                     if not silent_widget_refresh:
@@ -4413,7 +4445,7 @@ async def run_websocket_session(
                     if not silent_widget_refresh:
                         session_state["last_response"] = message
                         source = calendar_widget.get("source_label") or "the configured local calendar"
-                        session_state["foreground_answer_source"] = ("calendar", f"Calendar source: {source}.")
+                        _remember_answer_source(session_state, "calendar", f"Calendar source: {source}.")
                         await send_chat_message(ws, message, tone_domain="daily")
                     if isinstance(calendar_widget, dict) and calendar_widget.get("type") == "calendar":
                         store_brief_widget(session_state, "calendar", calendar_widget, set_focus=not silent_widget_refresh)
@@ -4656,7 +4688,9 @@ async def run_websocket_session(
                     reminders = notification_schedules.list_reminders(reminder_scope)
                 except StateCorruptError:
                     message = "I can't read your reminders right now."
+                    _remember_answer_source(session_state, "reminders", "The saved reminders were unavailable. I have no reminder evidence to cite.")
                 else:
+                    _remember_answer_source(session_state, "reminders", "I checked your locally saved reminders for that result.")
                     session_state["last_reminder_list_turn"] = session_state["user_message_seq"]
                     if reminders:
                         titles = "\n".join(f"- {row['title']}" for row in reminders[:10])
@@ -4693,6 +4727,7 @@ async def run_websocket_session(
                         ]
                 except StateCorruptError:
                     if not silent_widget_refresh:
+                        _remember_answer_source(session_state, "reminders", "The saved reminders were unavailable. I have no reminder evidence to cite.")
                         await _complete_immediate_turn(
                             "I can't read your reminders right now.",
                             remember_response=False,
@@ -4708,6 +4743,7 @@ async def run_websocket_session(
                     },
                 )
                 if not silent_widget_refresh:
+                    _remember_answer_source(session_state, "reminders", "I checked your locally saved reminders for that result.")
                     session_state["last_reminder_list_turn"] = session_state["user_message_seq"]
                     due_count = len(due_reminders) if overdue_question else 0
                     if overdue_question and due_count == 0:
@@ -6373,6 +6409,14 @@ async def run_websocket_session(
                         {"label": "Retry brief", "command": "daily brief"},
                         {"label": "Summarize headlines", "command": "summarize all headlines"},
                     ]
+                if not silent_widget_refresh:
+                    unavailable_domain = {55: "weather", 56: "news", 57: "calendar"}.get(capability_id)
+                    if capability_id == 61 and params.get("action") in {"search", "show", "list", "recent", "overview"}:
+                        unavailable_domain = "memory"
+                    if unavailable_domain and not action_result.success:
+                        _remember_answer_source(
+                            session_state, unavailable_domain, f"The {unavailable_domain} result was unavailable. I have no source evidence to cite."
+                        )
                 if shadow is not None:
                     if capability_id == 57:
                         shadow.mark(Intent.CALENDAR, emitted=True)
@@ -6382,8 +6426,8 @@ async def run_websocket_session(
                         shadow.mark(Intent.RESEARCH)
                 if capability_id == 61 and action_result.success and isinstance(action_payload, dict):
                     if not silent_widget_refresh and params.get("action") in {"search", "show", "list", "recent", "overview"}:
-                        session_state["foreground_answer_source"] = (
-                            "memory", _memory_answer_source(action_payload, str(params["action"]))
+                        _remember_answer_source(
+                            session_state, "memory", _memory_answer_source(action_payload, str(params["action"]))
                         )
                     if params.get("action") == "search" and not silent_widget_refresh:
                         session_state["memory_recall_topic"] = str(params.get("query") or "")
@@ -6487,6 +6531,12 @@ async def run_websocket_session(
                         f"- {recommendation_reason}"
                     )
                 if not suppress_silent_chat:
+                    if not silent_widget_refresh and capability_id in {16, 48}:
+                        _remember_answer_source(
+                            session_state, "research",
+                            _research_answer_source(action_payload if action_result.success else {}, _extract_sources_from_results),
+                            response=action_message.strip(),
+                        )
                     execution_receipt = None
                     if (
                         capability_id == 61
@@ -6580,8 +6630,11 @@ async def run_websocket_session(
                 continue
 
             if grounded_brief_followup:
-                grounded_answer = answer_grounded_brief_followup(mediated_text, session_state)
+                domain = grounded_brief_followup_domain(mediated_text, session_state)
+                grounded_answer = answer_grounded_brief_followup(mediated_text, session_state, domain=domain)
                 if grounded_answer:
+                    if not silent_widget_refresh:
+                        _remember_grounded_source(session_state, domain)
                     session_state["last_response"] = grounded_answer
                     await send_chat_message(ws, grounded_answer, tone_domain="daily")
                     await send_chat_done(ws)
