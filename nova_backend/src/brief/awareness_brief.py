@@ -234,7 +234,9 @@ def build_calendar_section(calendar_data: dict[str, Any] | None) -> AwarenessSec
         time_label = _clean(event.get("time"), limit=20)
         title = _clean(event.get("title") or "Untitled", limit=80)
         items.append(f"{time_label} — {title}" if time_label else title)
-    if not items:
+    if (calendar_data.get("coverage") or {}).get("complete") is False:
+        items.append("Calendar coverage is incomplete.")
+    elif not items:
         items.append("Nothing on your calendar today.")
     return AwarenessSection(
         key="calendar", title="Calendar", items=tuple(items),

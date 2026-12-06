@@ -517,7 +517,7 @@
     },
     {
       "path": "nova_backend/src/skills/calendar.py",
-      "line": 90,
+      "line": 92,
       "column": 15,
       "mechanism": "configured_storage_root",
       "symbol": "os.getenv:NOVA_CALENDAR_ICS_PATH",

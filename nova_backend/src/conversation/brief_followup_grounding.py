@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any
 
@@ -927,18 +927,13 @@ def _calendar_identity(event: dict[str, Any]) -> str:
 
 def _sorted_calendar_events(events: list[Any]) -> list[dict[str, Any]]:
     rows = [dict(event or {}) for event in events]
-    indexed = list(enumerate(rows))
-    return [
-        row
-        for _, row in sorted(
-            indexed,
-            key=lambda pair: (
-                _parse_calendar_time(pair[1]) is None,
-                _parse_calendar_time(pair[1]) or datetime.max,
-                pair[0],
-            ),
-        )
-    ]
+    def sort_key(row: dict[str, Any]) -> datetime:
+        value = _parse_calendar_time(row)
+        if value is None:
+            return datetime.max.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    return sorted(rows, key=sort_key)
 
 
 def _validate_active_calendar_event(state: dict[str, Any], events: list[dict[str, Any]]) -> None:
@@ -1041,6 +1036,8 @@ def answer_first_foreground_calendar_event(text: str, calendar: dict[str, Any] |
         return "I can't tell when the first event is because the preceding calendar result was unavailable."
     events = _sorted_calendar_events(list(calendar.get("events") or []))
     if not events:
+        if (calendar.get("coverage") or {}).get("complete") is False:
+            return "The calendar coverage is incomplete, so I can't verify the first event."
         return "There is no first event in the calendar result I just showed."
     return "First event in the calendar result:\n" + _calendar_event_line(events[0], 1)
 
