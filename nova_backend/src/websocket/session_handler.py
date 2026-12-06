@@ -17,6 +17,7 @@ from src.conversation.brief_followup_grounding import (
     active_news_surface_clusters,
     answer_first_foreground_calendar_event,
     answer_grounded_brief_followup,
+    grounded_brief_followup_domain,
     is_discussion_shaped_brief_followup,
     is_explicit_news_reference_action,
     retire_unrelated_news_focus,
@@ -417,15 +418,23 @@ _SOURCE_DOMAIN_RE = re.compile(rf"\b(?:{_SOURCE_DOMAIN})\b", re.IGNORECASE)
 _MISSING_ANSWER_EVIDENCE = "I don't have source evidence for that answer. Which answer or saved memory record did you mean?"
 
 
-def _remember_answer_source(session_state: dict[str, Any], domain: str, source: str) -> None:
-    session_state["foreground_answer_source"] = (domain, source)
+def _remember_answer_source(
+    session_state: dict[str, Any], domain: str, source: str, *, response: str | None = None,
+) -> None:
+    session_state["foreground_answer_source"] = (domain, source, response)
     # One foreground snapshot per supported domain, available only by explicit reference.
     session_state.setdefault("historical_answer_sources", {})[domain] = source
 
 
 def _remember_grounded_source(session_state: dict[str, Any], domain: str) -> None:
     # Resolve evidence while the foreground widget is current, before any silent hydration.
-    source = answer_grounded_brief_followup("Where did that information come from?", session_state)
+    if domain == "calendar":
+        widget = session_state.get("brief_calendar") or {}
+        label = widget.get("source_label")
+        if label:
+            _remember_answer_source(session_state, domain, f"Calendar source: {label}.")
+            return
+    source = answer_grounded_brief_followup("Where did that information come from?", session_state, domain=domain)
     if source:
         _remember_answer_source(session_state, domain, source)
 
@@ -1924,6 +1933,7 @@ async def run_websocket_session(
                 command_text=raw_text,
             )
 
+            previous_source = None
             if not silent_widget_refresh:
                 preceding_calendar = session_state.pop("foreground_calendar", None)
                 first_event_answer = answer_first_foreground_calendar_event(raw_text, preceding_calendar)
@@ -2060,11 +2070,6 @@ async def run_websocket_session(
                     if isinstance(action_payload, dict) and "budget_state" in action_payload:
                         await send_token_budget_update(ws, action_result)
                     if capability_id == 48 and isinstance(action_payload, dict):
-                        if not silent_widget_refresh:
-                            _remember_answer_source(
-                                session_state, "research",
-                                _research_answer_source(action_payload if action_result.success else {}, _extract_sources_from_results),
-                            )
                         widget = action_payload.get("widget")
                         if isinstance(widget, dict) and widget.get("type") == "search":
                             search_data = widget.get("data") if isinstance(widget.get("data"), dict) else {}
@@ -2090,6 +2095,12 @@ async def run_websocket_session(
                     outgoing_message = _structure_long_message(action_message)
                     if outgoing_message:
                         session_state["last_response"] = outgoing_message
+                    if capability_id == 48 and not silent_widget_refresh:
+                        _remember_answer_source(
+                            session_state, "research",
+                            _research_answer_source(action_payload if action_result.success else {}, _extract_sources_from_results),
+                            response=outgoing_message.strip(),
+                        )
                     await send_chat_message(ws, outgoing_message)
                     await send_chat_done(ws)
                     if (
@@ -4211,6 +4222,9 @@ async def run_websocket_session(
                 else:
                     short = _make_shorter_followup(prior)
                     session_state["last_response"] = short
+                    if previous_source and previous_source[2] == prior:
+                        domain, source, _ = previous_source
+                        _remember_answer_source(session_state, domain, source, response=short.strip())
                     await send_chat_message(ws, short)
                 await send_chat_done(ws)
                 continue
@@ -6403,11 +6417,6 @@ async def run_websocket_session(
                         _remember_answer_source(
                             session_state, unavailable_domain, f"The {unavailable_domain} result was unavailable. I have no source evidence to cite."
                         )
-                    if capability_id in {16, 48}:
-                        _remember_answer_source(
-                            session_state, "research",
-                            _research_answer_source(action_payload if action_result.success else {}, _extract_sources_from_results),
-                        )
                 if shadow is not None:
                     if capability_id == 57:
                         shadow.mark(Intent.CALENDAR, emitted=True)
@@ -6522,6 +6531,12 @@ async def run_websocket_session(
                         f"- {recommendation_reason}"
                     )
                 if not suppress_silent_chat:
+                    if not silent_widget_refresh and capability_id in {16, 48}:
+                        _remember_answer_source(
+                            session_state, "research",
+                            _research_answer_source(action_payload if action_result.success else {}, _extract_sources_from_results),
+                            response=action_message.strip(),
+                        )
                     execution_receipt = None
                     if (
                         capability_id == 61
@@ -6615,8 +6630,11 @@ async def run_websocket_session(
                 continue
 
             if grounded_brief_followup:
-                grounded_answer = answer_grounded_brief_followup(mediated_text, session_state)
+                domain = grounded_brief_followup_domain(mediated_text, session_state)
+                grounded_answer = answer_grounded_brief_followup(mediated_text, session_state, domain=domain)
                 if grounded_answer:
+                    if not silent_widget_refresh:
+                        _remember_grounded_source(session_state, domain)
                     session_state["last_response"] = grounded_answer
                     await send_chat_message(ws, grounded_answer, tone_domain="daily")
                     await send_chat_done(ws)

@@ -276,10 +276,16 @@ def build_grounded_brief_context(text: str, session_state: dict[str, Any] | None
     )
 
 
-def answer_grounded_brief_followup(text: str, session_state: dict[str, Any] | None) -> str:
+def grounded_brief_followup_domain(text: str, session_state: dict[str, Any] | None) -> str:
+    return _select_item_key(str(text or "").lower(), session_state or {})
+
+
+def answer_grounded_brief_followup(
+    text: str, session_state: dict[str, Any] | None, *, domain: str | None = None,
+) -> str:
     state = session_state or {}
     lowered = str(text or "").lower()
-    key = _select_item_key(lowered, state)
+    key = domain if domain is not None else grounded_brief_followup_domain(text, state)
 
     if key == "weather":
         return _answer_weather_followup(lowered, state)

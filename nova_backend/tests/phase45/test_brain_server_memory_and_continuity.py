@@ -1509,3 +1509,47 @@ def test_foreground_sources_ignore_silent_calendar_refresh(monkeypatch, tmp_path
     assert expected in source_turn[0]["message"]
     assert "background.ics" not in source_turn[0]["message"]
     assert len(invocations) == (1 if domain == "reminders" else 2)
+
+@pytest.mark.parametrize(
+    ("command", "followup", "expected_answer", "expected_source"),
+    [
+        ("calendar", "Tell me more about the second event", "Sourced calendar event", "calendar-fixture.ics"),
+        ("weather", "What does that mean?", "Sourced weather facts", "Fixture Weather"),
+    ],
+)
+def test_substantive_grounded_followup_owns_sources(monkeypatch, command, followup, expected_answer, expected_source):
+    invoked = []
+
+    async def invoke(_governor, text, _sid, **kwargs):
+        invoked.append(text.casefold())
+        assert text.casefold() == command
+        widget = {
+            "type": "calendar", "status": "ok", "connected": True, "source_label": "calendar-fixture.ics",
+            "summary": "Two events.", "events": [
+                {"title": "First", "time": "9:00 AM", "date": "2026-12-06"},
+                {"title": "Second", "time": "2:00 PM", "date": "2026-12-06"},
+            ],
+        } if command == "calendar" else {
+            "type": "weather", "data": {"summary": "Cloudy.", "provider": "Fixture Weather"},
+        }
+        return None, ActionResult.ok("Fixture.", data={"widget": widget})
+
+    def deny(*args, **kwargs):
+        raise AssertionError("Grounded follow-ups must not invoke another capability")
+
+    monkeypatch.setattr(brain_server, "invoke_governed_text_command", invoke)
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", deny)
+    turns = [
+        {"type": "chat", "text": text, "turn_id": f"ui-turn-82-{index}"}
+        for index, text in enumerate((command, followup, "Show sources"), 1)
+    ]
+    ws = _ScriptedWebSocket(turns)
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    assert invoked == [command]
+    for index, expected in ((2, expected_answer), (3, expected_source)):
+        frames = [
+            f for f in ws.sent_messages
+            if f.get("turn_id") == f"ui-turn-82-{index}" and f["type"] in {"chat", "chat_done"}
+        ]
+        assert [f["type"] for f in frames] == ["chat", "chat_done"]
+        assert expected in frames[0]["message"]
