@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
+
+from src.trust.session_activity import ActivityOrigin, render_activity_item
+from src.websocket.execution_receipts import ExecutionReceipt
 
 LOCAL_CONVERSATION_SUMMARY_RE = re.compile(
     r"^\s*(?:(?:can|could|would)\s+you\s+)?(?:summari[sz]e|recap|sum\s+up)\s+"
@@ -11,28 +15,37 @@ LOCAL_CONVERSATION_SUMMARY_RE = re.compile(
     re.IGNORECASE,
 )
 
-_EMPTY_ACTIVITY_PREFIX = "I do not have correlated action evidence"
+RECAP_TURN_LIMIT = 8
+PROTECTED_EXCERPT = "[Credential-bearing excerpt omitted.]"
+_CREDENTIAL_CUE_RE = re.compile(
+    r"\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|"
+    r"password|authorization\s*:\s*bearer|private\s+key)\b"
+    r"|\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}",
+    re.IGNORECASE,
+)
 
 
-def _clean(value: Any, *, limit: int = 220) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+@dataclass(frozen=True, slots=True)
+class RecapExchange:
+    request: str
+    responses: tuple[str, ...]
+    evidence_ids: tuple[str, ...]
+    decision: str | None = None
+    unresolved: bool = False
+    reminder_receipt: ExecutionReceipt | None = None
 
 
-def _available_user_topics(session_context: Iterable[Mapping[str, Any]]) -> list[str]:
-    topics: list[str] = []
-    for item in session_context:
-        if not isinstance(item, Mapping) or str(item.get("role") or "").lower() != "user":
-            continue
-        content = _clean(item.get("content"))
-        if content and content not in topics:
-            topics.append(content)
-    return topics[-8:]
+def recap_excerpt(value: Any, *, limit: int = 220) -> str:
+    clean = re.sub(r"\s+", " ", str(value or "")).strip()
+    if _CREDENTIAL_CUE_RE.search(clean):
+        return PROTECTED_EXCERPT
+    return clean if len(clean) <= limit else clean[:limit - 1].rstrip() + "…"
 
 
 def _news_evidence_lines(active_news_evidence: Any) -> list[str]:
     if not isinstance(active_news_evidence, Mapping):
         return []
-    query = _clean(active_news_evidence.get("query"))
+    query = recap_excerpt(active_news_evidence.get("query"))
     if not query:
         return []
     results = active_news_evidence.get("results")
@@ -47,8 +60,8 @@ def _news_evidence_lines(active_news_evidence: Any) -> list[str]:
     for raw in available_results[:5]:
         if not isinstance(raw, Mapping):
             continue
-        source = _clean(raw.get("source"), limit=100)
-        title = _clean(raw.get("title"), limit=160)
+        source = recap_excerpt(raw.get("source"), limit=100)
+        title = recap_excerpt(raw.get("title"), limit=160)
         label = ": ".join(part for part in (source, title) if part)
         if label:
             source_labels.append(label)
@@ -58,55 +71,65 @@ def _news_evidence_lines(active_news_evidence: Any) -> list[str]:
     return lines
 
 
-def _verified_activity_lines(activity_recap: str) -> list[str]:
-    lines: list[str] = []
-    for raw in str(activity_recap or "").splitlines():
-        cleaned = _clean(raw.lstrip("- "), limit=500)
-        if not cleaned or cleaned.startswith("What I can verify from current-session evidence"):
-            continue
-        if cleaned.startswith("Evidence boundary:"):
-            break
-        if raw.lstrip().startswith("-"):
-            lines.append(cleaned)
-        elif lines:
-            lines[-1] = _clean(f"{lines[-1]} {cleaned}", limit=500)
-    return lines
-
-
 def render_local_conversation_summary(
     *,
-    session_context: Iterable[Mapping[str, Any]],
+    exchanges: Iterable[RecapExchange],
+    activity_items: Iterable[Mapping[str, Any]] = (),
     active_news_evidence: Any = None,
-    activity_recap: str = "",
+    pending_labels: Iterable[str] = (),
+    history_truncated: bool = False,
 ) -> str:
-    """Render an evidence-labeled recap without model inference or external access."""
-    topics = _available_user_topics(session_context)
-    evidence_lines = _news_evidence_lines(active_news_evidence)
-    verified_activity = str(activity_recap or "").strip()
-    has_verified_activity = bool(
-        verified_activity and not verified_activity.startswith(_EMPTY_ACTIVITY_PREFIX)
-    )
-    if not topics and not evidence_lines and not has_verified_activity:
+    """Summarize foreground exchanges and their correlated action evidence."""
+    turns = list(exchanges)
+    pending = list(pending_labels)
+    if not turns and not pending:
         return (
             "I do not have enough prior conversation in the history currently available to summarize. "
             "No external search was performed."
         )
 
     lines = ["Summary of the conversation history currently available to me:"]
-    if topics:
-        lines.append("What you asked or discussed:")
-        lines.extend(f'- "{topic}"' for topic in topics)
+    if turns:
+        lines.append("What we discussed and what Nova reported:")
+        for turn in turns:
+            lines.append(f'- "{turn.request}"')
+            lines.extend(f"  - Nova reported: {response}" for response in turn.responses)
+
+    decisions = [turn.decision for turn in turns if turn.decision]
+    if decisions:
+        lines.append("Explicit decisions:")
+        lines.extend(f"- {decision}" for decision in decisions)
+
+    evidence_ids = {receipt_id for turn in turns for receipt_id in turn.evidence_ids}
+    outcomes = [
+        item for item in activity_items
+        if item.get("stable_id") in evidence_ids and item.get("activity_origin") == ActivityOrigin.USER_ACTION.value
+    ]
+    reminders = [turn.reminder_receipt for turn in turns if turn.reminder_receipt is not None]
+    if outcomes or reminders:
+        lines.append("Action evidence:")
+        lines.extend(recap_excerpt(render_activity_item(item), limit=500)
+                     for item in outcomes[-RECAP_TURN_LIMIT:])
+        lines.extend(
+            f"- Local reminder creation verified ({receipt.id}). Delivery was not verified."
+            for receipt in reminders
+        )
+
+    evidence_lines = _news_evidence_lines(active_news_evidence)
     if evidence_lines:
         lines.append("News evidence status:")
         lines.extend(evidence_lines)
-    if has_verified_activity:
-        lines.append("Verified session activity:")
-        lines.extend(f"- {line}" for line in _verified_activity_lines(verified_activity))
-    lines.extend(
-        [
-            "Evidence boundary: assistant-generated conversation text is not independently verified "
-            "and was not promoted into factual evidence by this summary.",
-            "This summary covers only the bounded history still available in this session.",
-        ]
+    if pending:
+        lines.append("Still pending:")
+        lines.extend(f"- {item}" for item in pending)
+    unresolved = [turn.request for turn in turns if turn.unresolved]
+    if unresolved:
+        lines.append("Requests without a confirmed result in this recap:")
+        lines.extend(f'- "{request}"' for request in unresolved)
+
+    lines.append("Reported answers are not independently verified. Action outcomes come from correlated session receipts and recorded non-execution facts.")
+    lines.append(
+        "Earlier turns were omitted because the recap window is full." if history_truncated
+        else "This recap covers only the bounded history available in this session. Excerpts may be shortened."
     )
     return "\n".join(lines)

@@ -338,3 +338,123 @@ def test_first_event_distinguishes_empty_and_unavailable_calendar(monkeypatch, a
     assert [frame["type"] for frame in second] == ["chat", "chat_done"]
     assert expected in second[0]["message"]
     assert reads == [57]
+
+
+def test_repeated_recaps_preserve_pending_approval_and_exclude_hydration(monkeypatch):
+    _disable_unrelated_gate(monkeypatch)
+    invoked = []
+
+    async def _invoke(_governor, capability_id, params, **kwargs):
+        invoked.append(capability_id)
+        assert capability_id == 61 and params["action"] == "overview"
+        return ActionResult.ok("Silent summary must not appear.", request_id="silent-memory")
+
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", _invoke)
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "memory overview", "silent_widget_refresh": True},
+        {"type": "chat", "text": "Research public grid storage", "turn_id": "ui-turn-92-1"},
+        {"type": "chat", "text": "Summarize our discussion.", "turn_id": "ui-turn-92-2"},
+        {"type": "chat", "text": "Recap what we discussed.", "turn_id": "ui-turn-92-3"},
+        {"type": "chat", "text": "no", "turn_id": "ui-turn-92-4"},
+        {"type": "chat", "text": "Recap what we discussed.", "turn_id": "ui-turn-92-5"},
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+
+    def response(index):
+        frames = [f for f in ws.sent_messages if f.get("turn_id") == f"ui-turn-92-{index}"
+                  and f["type"] in {"chat", "chat_done"}]
+        assert [f["type"] for f in frames] == ["chat", "chat_done"]
+        return frames[0]["message"]
+
+    assert invoked == [61]
+    assert "approve this exact request" in response(1)
+    first = response(2)
+    assert first == response(3)
+    assert "Still pending" in first
+    assert "Silent summary" not in first and "memory overview" not in first
+    assert "Summarize our discussion." not in first
+    assert "Cancelled pending action" in response(4)
+    assert "user cancelled the pending governed action" in response(5)
+    assert "Still pending" not in response(5)
+
+
+def test_recap_shows_only_foreground_correlated_receipts_and_keeps_explicit_diagnostics(monkeypatch):
+    _disable_unrelated_gate(monkeypatch)
+
+    async def _invoke(_governor, _command, _session_id, **kwargs):
+        return 57, ActionResult.ok("Fictional study session at 2 PM.", request_id="foreground-study", data={
+            "widget": {"type": "calendar", "status": "ok", "connected": True, "events": []},
+        })
+
+    def receipts(session_id):
+        rows = []
+        for request, origin, label, owner in [
+            ("foreground-study", "user_action", "calendar_snapshot", session_id),
+            ("silent-memory", "user_action", "memory_hydration", session_id),
+            ("diagnostic", "background_read", "os_diagnostics", session_id),
+            ("foreground-study", "user_action", "other_session_secret", "another-session"),
+        ]:
+            common = {
+                "request_id": request, "session_id": owner, "activity_origin": origin,
+                "capability_id": 57, "capability_name": label, "timestamp_utc": "2026-12-06T12:00:00Z",
+            }
+            rows.extend([
+                {"event_type": "ACTION_ATTEMPTED", **common},
+                {"event_type": "ACTION_COMPLETED", "success": True, "status": "completed",
+                 "outcome_state": "read_succeeded",
+                 "authority_class": "read_only_local", "external_effect": False, **common},
+            ])
+        return rows
+
+    monkeypatch.setattr(brain_server, "invoke_governed_text_command", _invoke)
+    monkeypatch.setattr("src.trust.session_activity.get_session_action_receipts", receipts)
+    ws = _ScriptedWebSocket(["calendar", "Summarize our discussion", "What did you actually do?"])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    summary, diagnostics = _chat_messages(ws)[-2:]
+    assert "Fictional study session at 2 PM" in summary
+    assert "Action evidence:" in summary
+    assert "Calendar snapshot (Cap 57): read completed successfully" in summary
+    assert "Memory hydration" not in summary and "Os diagnostics" not in summary
+    assert "Other session secret" not in summary
+    assert "Os diagnostics" in diagnostics
+    assert "Other session secret" not in diagnostics
+
+
+def test_recap_window_is_bounded_and_session_scoped():
+    first = _ScriptedWebSocket(["hello"] * 9 + ["Summarize our discussion"])
+    second = _ScriptedWebSocket(["Summarize our discussion"])
+    asyncio.run(brain_server.websocket_endpoint(first))
+    asyncio.run(brain_server.websocket_endpoint(second))
+    assert "Earlier turns were omitted" in _chat_messages(first)[-1]
+    assert "do not have enough prior conversation" in _chat_messages(second)[-1].lower()
+
+
+def test_recap_omits_credential_bearing_excerpts(monkeypatch):
+    _disable_unrelated_gate(monkeypatch)
+    synthetic_secret = "fictional-credential-for-recap-regression"
+    ws = _ScriptedWebSocket([
+        f"My API key is {synthetic_secret}",
+        "Summarize our discussion.",
+    ])
+    with patch("src.skills.general_chat.generate_chat", return_value="I heard you."):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+    assert synthetic_secret not in _chat_messages(ws)[-1]
+
+
+def test_recap_does_not_repeat_saved_memory_contents(monkeypatch):
+    _disable_unrelated_gate(monkeypatch)
+    protected = "Fictional private saved value"
+
+    async def _invoke(_governor, capability_id, params, **kwargs):
+        assert capability_id == 61 and params["action"] == "show"
+        return ActionResult.ok(protected, data={
+            "memory_item": {"id": "MEM-RECAP-PRIVATE", "content_display": protected},
+        })
+
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", _invoke)
+    ws = _ScriptedWebSocket(["memory show MEM-RECAP-PRIVATE", "Summarize our discussion."])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    original, recap = _chat_messages(ws)[-2:]
+    assert protected in original
+    assert protected not in recap
+    assert "saved-memory details" in recap

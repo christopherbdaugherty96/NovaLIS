@@ -1151,3 +1151,80 @@ def test_natural_reminder_correction_cannot_update_a_missing_saved_record(monkey
     assert not store.rescheduled
     assert len(store.grants) == 1
     assert any("couldn't verify the saved reminder" in message.lower() for message in _chat_messages(ws))
+
+
+@pytest.mark.parametrize("failure", [None, "persistence", "read-back", "delivery"])
+def test_recap_reports_local_reminder_evidence(monkeypatch, tmp_path, failure):
+    class Store(NotificationScheduleStore):
+        def create_schedule(self, **kwargs):
+            if failure == "persistence":
+                raise OSError("synthetic write failure")
+            return super().create_schedule(**kwargs)
+
+        def get_schedule(self, schedule_id):
+            if failure == "read-back":
+                return None
+            return super().get_schedule(schedule_id)
+
+        def grant_delivery_authority(self, schedule_id, **kwargs):
+            if failure == "delivery":
+                raise OSError("synthetic delivery authority failure")
+            return super().grant_delivery_authority(schedule_id, **kwargs)
+
+    path = tmp_path / "schedules.json"
+    store = Store(path)
+    ws = _run_session(monkeypatch, [
+        "remind me tomorrow at 8 AM to review Cedar", "Summarize our discussion",
+    ], store)
+    receipt_frames = [f["receipt"] for f in ws.sent_messages if f.get("receipt")]
+    recap = _chat_messages(ws)[-1]
+    saved = NotificationScheduleStore(path).list_reminders("active")
+    assert len(saved) == (0 if failure == "persistence" else 1)
+    if failure is None:
+        assert [r["kind"] for r in receipt_frames] == ["reminder"]
+        assert "Local reminder creation verified" in recap
+        assert receipt_frames[0]["id"] in recap
+        assert "Delivery was not verified" in recap
+    else:
+        assert not receipt_frames
+        assert "Local reminder creation verified" not in recap
+        expected = {
+            "persistence": "No reminder was created",
+            "read-back": "couldn't verify the reminder store",
+            "delivery": "delivery permission could not be recorded",
+        }[failure]
+        assert expected in recap
+
+
+def test_recaps_observe_reminder_deadline_without_extending_it(monkeypatch):
+    from src.websocket import session_handler
+
+    now = 0
+    prompts = [
+        "remind me tomorrow at 8 AM to review Cedar",
+        "Actually, move it to Friday at 9 AM.",
+        "Summarize our discussion.",
+        "Recap what we discussed.",
+        "Summarize our discussion.",
+        "yes",
+    ]
+    original_receive = _ScriptedWebSocket.receive_text
+    received = 0
+
+    async def receive(ws):
+        nonlocal now, received
+        message = await original_receive(ws)
+        received += 1
+        if received == 5:
+            now = session_handler._REMINDER_CORRECTION_CONFIRMATION_SECONDS
+        return message
+
+    monkeypatch.setattr(_ScriptedWebSocket, "receive_text", receive)
+    monkeypatch.setattr(session_handler, "time", type("Clock", (), {"monotonic": staticmethod(lambda: now)}))
+    store = _RecordingScheduleStore()
+    messages = _chat_messages(_run_session(monkeypatch, prompts, store))
+    assert "A reminder correction awaits confirmation" in messages[-4]
+    assert messages[-4] == messages[-3]
+    assert "A reminder correction awaits confirmation" not in messages[-2]
+    assert "correction expired" in messages[-1].lower()
+    assert not store.rescheduled and len(store.grants) == 1
