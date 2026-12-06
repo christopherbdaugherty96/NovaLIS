@@ -28,6 +28,7 @@ from src.conversation.brief_followup_grounding import (
 )
 from src.conversation.brief_intent_resolver import resolve_brief_intent
 from src.conversation.local_conversation_summary import (
+    PROTECTED_EXCERPT,
     RECAP_TURN_LIMIT,
     RecapExchange,
     recap_excerpt,
@@ -151,6 +152,13 @@ _QUOTED_CONTENT_REQUEST_RE = re.compile(
     re.IGNORECASE,
 )
 _ACTIVE_WS_SESSIONS: list[dict[str, Any]] = []
+
+
+def _reminder_correction_expired(pending: dict[str, Any], turn_count: int) -> bool:
+    return (
+        turn_count > pending["expires_after_turn"]
+        or time.monotonic() >= pending["expires_at_monotonic"]
+    )
 
 
 def _trim_session_context(
@@ -900,15 +908,24 @@ async def run_websocket_session(
     recap_evidence_ids: set[str] = set()
     recap_decision: str | None = None
     recap_unresolved = False
+    recap_reminder_receipt: ExecutionReceipt | None = None
+    recap_protected_memory = False
     session_task = asyncio.current_task()
 
     async def send_chat_message(ws, message, *, recap_failed=False, **kwargs):
-        nonlocal recap_unresolved
+        nonlocal recap_unresolved, recap_reminder_receipt
         presented = await deps.send_chat_message(ws, message, **kwargs)
         turn_id = kwargs.get("turn_id") or deps.current_ws_turn_id()
         if recap_request and turn_id == recap_turn_id and asyncio.current_task() is session_task:
             recap_unresolved |= recap_failed
-            if kwargs.get("model_origin") and not recap_failed:
+            receipt = kwargs.get("execution_receipt")
+            if isinstance(receipt, ExecutionReceipt) and receipt.kind == "reminder":
+                recap_reminder_receipt = receipt
+            if recap_request == PROTECTED_EXCERPT:
+                recap_responses.append(PROTECTED_EXCERPT)
+            elif recap_protected_memory:
+                recap_responses.append("Nova returned saved-memory details. The contents are omitted from this recap.")
+            elif kwargs.get("model_origin") and not recap_failed:
                 recap_responses.append("An advisory answer was given without independent verification.")
             elif presented:
                 recap_responses.append(recap_excerpt(presented, limit=360))
@@ -924,7 +941,7 @@ async def run_websocket_session(
         if recap_request and resolved_id == recap_turn_id and asyncio.current_task() is session_task:
             recap_history.append(RecapExchange(
                 recap_request, tuple(recap_responses), tuple(sorted(recap_evidence_ids)),
-                recap_decision, recap_unresolved or not recap_responses,
+                recap_decision, recap_unresolved or not recap_responses, recap_reminder_receipt,
             ))
             recap_total += 1
             recap_request = ""
@@ -1259,6 +1276,7 @@ async def run_websocket_session(
         approval_id: str | None = None,
     ) -> Any:
         """Attach only server-owned correlation metadata to a governed call."""
+        nonlocal recap_protected_memory
         trusted_params = dict(params or {})
         trusted_params["session_id"] = trusted_session_id
         trusted_params[TRUSTED_ACTIVITY_ORIGIN_PARAM] = current_activity_origin
@@ -1282,6 +1300,11 @@ async def run_websocket_session(
                 session_state,
                 label=f"Capability {capability_id}",
                 reason=str(getattr(result, "message", "") or "Request rejected."),
+            )
+        if capability_id == 61 and recap_request and asyncio.current_task() is session_task:
+            payload = _action_result_payload(result)
+            recap_protected_memory |= any(
+                bool(payload.get(key)) for key in ("memory_item", "memory_items", "memory_overview")
             )
         record_recap_result(result)
         return result
@@ -1962,6 +1985,8 @@ async def run_websocket_session(
             recap_evidence_ids.clear()
             recap_decision = None
             recap_unresolved = False
+            recap_reminder_receipt = None
+            recap_protected_memory = False
             if shadow is not None:
                 if silent_widget_refresh:
                     shadow.skip()
@@ -1976,11 +2001,13 @@ async def run_websocket_session(
                             ("pending_web_open", "Opening a web page awaits confirmation."),
                             ("pending_interpret_confirm", "A proposed interpretation awaits confirmation."),
                             ("pending_reminder", "A reminder request awaits more information or confirmation."),
-                            ("pending_reminder_correction", "A reminder correction awaits confirmation."),
                             ("pending_memory_topic", "A saved-memory lookup awaits a topic."),
                         )
                         if session_state.get(key)
                     ]
+                    correction = session_state.get("pending_reminder_correction")
+                    if correction and not _reminder_correction_expired(correction, session_state["turn_count"]):
+                        pending.append("A reminder correction awaits confirmation.")
                     if shadow is not None:
                         shadow.mark(Intent.RECAP, retain=True)
                     await send_chat_message(
@@ -2298,9 +2325,8 @@ async def run_websocket_session(
                 )
 
             pending_reminder_correction = session_state.get("pending_reminder_correction")
-            if pending_reminder_correction and (
-                session_state["turn_count"] > pending_reminder_correction["expires_after_turn"]
-                or time.monotonic() >= pending_reminder_correction["expires_at_monotonic"]
+            if pending_reminder_correction and _reminder_correction_expired(
+                pending_reminder_correction, session_state["turn_count"],
             ):
                 session_state["pending_reminder_correction"] = None
                 pending_reminder_correction = None

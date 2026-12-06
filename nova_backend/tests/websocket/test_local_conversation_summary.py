@@ -427,3 +427,34 @@ def test_recap_window_is_bounded_and_session_scoped():
     asyncio.run(brain_server.websocket_endpoint(second))
     assert "Earlier turns were omitted" in _chat_messages(first)[-1]
     assert "do not have enough prior conversation" in _chat_messages(second)[-1].lower()
+
+
+def test_recap_omits_credential_bearing_excerpts(monkeypatch):
+    _disable_unrelated_gate(monkeypatch)
+    synthetic_secret = "fictional-credential-for-recap-regression"
+    ws = _ScriptedWebSocket([
+        f"My API key is {synthetic_secret}",
+        "Summarize our discussion.",
+    ])
+    with patch("src.skills.general_chat.generate_chat", return_value="I heard you."):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+    assert synthetic_secret not in _chat_messages(ws)[-1]
+
+
+def test_recap_does_not_repeat_saved_memory_contents(monkeypatch):
+    _disable_unrelated_gate(monkeypatch)
+    protected = "Fictional private saved value"
+
+    async def _invoke(_governor, capability_id, params, **kwargs):
+        assert capability_id == 61 and params["action"] == "show"
+        return ActionResult.ok(protected, data={
+            "memory_item": {"id": "MEM-RECAP-PRIVATE", "content_display": protected},
+        })
+
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", _invoke)
+    ws = _ScriptedWebSocket(["memory show MEM-RECAP-PRIVATE", "Summarize our discussion."])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    original, recap = _chat_messages(ws)[-2:]
+    assert protected in original
+    assert protected not in recap
+    assert "saved-memory details" in recap

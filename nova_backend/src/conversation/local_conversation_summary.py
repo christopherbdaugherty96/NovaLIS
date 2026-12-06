@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.trust.session_activity import ActivityOrigin, render_activity_item
+from src.websocket.execution_receipts import ExecutionReceipt
 
 LOCAL_CONVERSATION_SUMMARY_RE = re.compile(
     r"^\s*(?:(?:can|could|would)\s+you\s+)?(?:summari[sz]e|recap|sum\s+up)\s+"
@@ -15,6 +16,13 @@ LOCAL_CONVERSATION_SUMMARY_RE = re.compile(
 )
 
 RECAP_TURN_LIMIT = 8
+PROTECTED_EXCERPT = "[Credential-bearing excerpt omitted.]"
+_CREDENTIAL_CUE_RE = re.compile(
+    r"\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|"
+    r"password|authorization\s*:\s*bearer|private\s+key)\b"
+    r"|\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,10 +32,13 @@ class RecapExchange:
     evidence_ids: tuple[str, ...]
     decision: str | None = None
     unresolved: bool = False
+    reminder_receipt: ExecutionReceipt | None = None
 
 
 def recap_excerpt(value: Any, *, limit: int = 220) -> str:
     clean = re.sub(r"\s+", " ", str(value or "")).strip()
+    if _CREDENTIAL_CUE_RE.search(clean):
+        return PROTECTED_EXCERPT
     return clean if len(clean) <= limit else clean[:limit - 1].rstrip() + "…"
 
 
@@ -94,9 +105,15 @@ def render_local_conversation_summary(
         item for item in activity_items
         if item.get("stable_id") in evidence_ids and item.get("activity_origin") == ActivityOrigin.USER_ACTION.value
     ]
-    if outcomes:
+    reminders = [turn.reminder_receipt for turn in turns if turn.reminder_receipt is not None]
+    if outcomes or reminders:
         lines.append("Action evidence:")
-        lines.extend(render_activity_item(item) for item in outcomes[-RECAP_TURN_LIMIT:])
+        lines.extend(recap_excerpt(render_activity_item(item), limit=500)
+                     for item in outcomes[-RECAP_TURN_LIMIT:])
+        lines.extend(
+            f"- Local reminder creation verified ({receipt.id}). Delivery was not verified."
+            for receipt in reminders
+        )
 
     evidence_lines = _news_evidence_lines(active_news_evidence)
     if evidence_lines:
