@@ -234,6 +234,9 @@ def calendar_result_to_brief_data(
     session_state: dict[str, Any],
 ) -> dict[str, Any] | None:
     """Extract calendar data from session state for the brief engine."""
+    widget = session_state.get("brief_calendar")
+    if isinstance(widget, dict) and "connected" in widget:
+        return widget
     events = session_state.get("last_calendar_events")
     if not isinstance(events, list) or not events:
         return None

@@ -96,7 +96,8 @@ def _build_snapshot_message(capability_id: int, widget: dict[str, Any], fallback
 
     events = list(widget.get("events") or [])
     summary = str(widget.get("summary") or "").strip()
-    lines = [summary or fallback]
+    coverage = widget.get("coverage") or {}
+    lines = [fallback if coverage and not coverage.get("complete") else summary or fallback]
     if events:
         lines.append(f"Upcoming events loaded: {len(events)}")
     lines.append("Try next: today's schedule, tomorrow's schedule, what's coming up, or daily brief.")

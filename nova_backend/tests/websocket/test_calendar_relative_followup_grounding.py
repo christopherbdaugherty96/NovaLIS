@@ -217,3 +217,39 @@ def test_missing_calendar_result_only_invalidates_foreground_date(monkeypatch, s
     else:
         assert "starting point" in chat[-1]
         assert commands == ["calendar", "calendar update"]
+
+def test_silent_calendar_refresh_keeps_interval_clarification_and_source(monkeypatch, tmp_path):
+    from src.skills.calendar import CalendarSkill
+
+    _disable_unrelated_gate(monkeypatch)
+    calendar = tmp_path / "foreground.ics"
+    refresh = tmp_path / "hydration.ics"
+    calendar.write_text(
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261208T100000\n"
+        "DTEND:20261208T110000\nSUMMARY:Hold\nEND:VEVENT\nEND:VCALENDAR\n",
+        encoding="utf-8",
+    )
+    refresh.write_text("BEGIN:VCALENDAR\nEND:VCALENDAR\n", encoding="utf-8")
+    monkeypatch.setenv("NOVA_CALENDAR_ICS_PATH", str(calendar))
+    scope = CalendarSkill._scope_from_query
+    monkeypatch.setattr(CalendarSkill, "_scope_from_query", staticmethod(
+        lambda query: scope(query, local_now=datetime(2026, 12, 7)),
+    ))
+
+    class RefreshWebSocket(_ScriptedWebSocket):
+        async def receive_text(self):
+            if self._messages and isinstance(self._messages[0], dict):
+                monkeypatch.setenv("NOVA_CALENDAR_ICS_PATH", str(refresh))
+            return await super().receive_text()
+
+    ws = RefreshWebSocket([
+        "Do I have a two-hour gap tomorrow?",
+        {"type": "chat", "text": "calendar update", "silent_widget_refresh": True},
+        "Between 8 AM and 12 PM",
+        "Where did that information come from?",
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    chat = _chat_messages(ws)
+    assert any("What hours" in answer for answer in chat)
+    assert any("8:00 AM" in answer and "10:00 AM (2 hours)" in answer for answer in chat)
+    assert chat[-1] == "Calendar source: foreground.ics."

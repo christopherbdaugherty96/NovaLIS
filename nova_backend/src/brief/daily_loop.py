@@ -174,7 +174,7 @@ def _explicit_unresolved_session_loops(session_state: dict[str, Any]) -> list[st
     return loops
 
 
-def _calendar_payload(session_state: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
+def _calendar_payload(session_state: dict[str, Any]) -> tuple[bool, bool, list[dict[str, Any]]]:
     widget = session_state.get("brief_calendar")
     if isinstance(widget, dict):
         data = widget.get("data") if isinstance(widget.get("data"), dict) else widget
@@ -185,9 +185,10 @@ def _calendar_payload(session_state: dict[str, Any]) -> tuple[bool, list[dict[st
             "not_configured",
             "unavailable",
         }
-        return connected, list(data.get("events") or []) if connected else []
+        incomplete = (data.get("coverage") or {}).get("complete") is False
+        return connected, incomplete, list(data.get("events") or []) if connected else []
     events = list(session_state.get("last_calendar_events") or [])
-    return (bool(events), events)
+    return bool(events), False, events
 
 
 def _weather_payload(session_state: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -264,7 +265,7 @@ def compose_daily_loop_projection(
     context: list[DailyLoopItem] = []
     sources: list[DailyLoopSource] = []
 
-    calendar_connected, events = _calendar_payload(state)
+    calendar_connected, calendar_incomplete, events = _calendar_payload(state)
     for event in events:
         if not isinstance(event, dict) or not _calendar_event_is_upcoming(event, local_now):
             continue
@@ -280,8 +281,12 @@ def compose_daily_loop_projection(
     sources.append(
         DailyLoopSource(
             "calendar",
-            "available" if calendar_connected else "not_loaded",
-            "Cached calendar state is available." if calendar_connected else "Calendar is not loaded in this session.",
+            "partial" if calendar_connected and calendar_incomplete else (
+                "available" if calendar_connected else "not_loaded"
+            ),
+            "Calendar coverage is incomplete." if calendar_connected and calendar_incomplete else (
+                "Cached calendar state is available." if calendar_connected else "Calendar is not loaded in this session."
+            ),
         )
     )
 

@@ -292,14 +292,17 @@ def _build_calendar(calendar_data: dict[str, Any] | None) -> BriefSection:
         if entry:
             items.append(entry)
 
-    if not items:
+    incomplete = (calendar_data.get("coverage") or {}).get("complete") is False
+    if incomplete:
+        items.append("Calendar coverage is incomplete.")
+    elif not items:
         scope = str(calendar_data.get("scope") or "today")
         items = [f"Nothing on your calendar {scope}."]
 
     return BriefSection(
         title="Calendar",
         items=tuple(items),
-        confidence=BriefConfidence.HIGH if events else BriefConfidence.MEDIUM,
+        confidence=BriefConfidence.HIGH if events and not incomplete else BriefConfidence.MEDIUM,
         source_label=_clean(calendar_data.get("source_label") or "calendar", limit=40),
     )
 

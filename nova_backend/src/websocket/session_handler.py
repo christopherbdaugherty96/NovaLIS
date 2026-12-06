@@ -27,6 +27,11 @@ from src.conversation.brief_followup_grounding import (
     store_brief_widget,
 )
 from src.conversation.brief_intent_resolver import resolve_brief_intent
+from src.conversation.calendar_interval_followup import (
+    answer_calendar_interval,
+    calendar_interval_question,
+    calendar_now,
+)
 from src.conversation.local_conversation_summary import (
     PROTECTED_EXCERPT,
     RECAP_TURN_LIMIT,
@@ -2061,6 +2066,31 @@ async def run_websocket_session(
             previous_source = None
             if not silent_widget_refresh:
                 preceding_calendar = session_state.pop("foreground_calendar", None)
+                interval_question = calendar_interval_question(raw_text, preceding_calendar)
+                if interval_question and not any(
+                    session_state.get(key) for key in (
+                        "pending_governed_confirm", "pending_web_open", "pending_interpret_confirm",
+                        "pending_reminder_correction", "pending_reminder", "pending_escalation",
+                    )
+                ):
+                    calendar = preceding_calendar
+                    if interval_question.scope:
+                        command = "calendar" if interval_question.scope == "today" else "tomorrow's schedule"
+                        _, result = await invoke_governed_text_command(governor, command, session_id)
+                        payload = _action_result_payload(result)
+                        widget = payload.get("widget")
+                        calendar = dict(widget) if isinstance(widget, dict) else {"status": "unavailable"}
+                        store_brief_widget(session_state, "calendar", calendar, set_focus=True)
+                    answer = answer_calendar_interval(interval_question, calendar, now=calendar_now())
+                    if calendar is not None:
+                        session_state["foreground_calendar"] = calendar
+                    label = calendar.get("source_label") if calendar and calendar.get("connected") else None
+                    _remember_answer_source(
+                        session_state, "calendar",
+                        f"Calendar source: {label}." if label else "No calendar source was verified for that answer.",
+                    )
+                    await _complete_immediate_turn(answer, remember_response=False, tone_domain="daily")
+                    continue
                 first_event_answer = answer_first_foreground_calendar_event(raw_text, preceding_calendar)
                 if first_event_answer is not None:
                     session_state["foreground_calendar"] = preceding_calendar

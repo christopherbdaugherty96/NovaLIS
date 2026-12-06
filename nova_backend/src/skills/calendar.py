@@ -4,6 +4,8 @@ import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from src.skills.calendar_ics import local_boundary, read_calendar_intervals
+
 from ..base_skill import BaseSkill, SkillResult
 
 
@@ -117,73 +119,9 @@ class CalendarSkill(BaseSkill):
             lines.append(line.strip())
         return lines
 
-    @staticmethod
-    def _parse_dt(value: str) -> datetime | None:
-        clean = (value or "").strip()
-        if not clean:
-            return None
-        if clean.endswith("Z"):
-            for fmt in ("%Y%m%dT%H%M%SZ", "%Y%m%dT%H%MZ"):
-                try:
-                    return datetime.strptime(clean, fmt)
-                except ValueError:
-                    continue
-        for fmt in ("%Y%m%dT%H%M%S", "%Y%m%dT%H%M", "%Y%m%d"):
-            try:
-                return datetime.strptime(clean, fmt)
-            except ValueError:
-                continue
-        return None
-
-    @staticmethod
-    def _format_time(dt: datetime, raw_value: str) -> str:
-        value = (raw_value or "").strip()
-        if len(value) == 8 and value.isdigit():
-            return "All day"
-        return dt.strftime("%I:%M %p").lstrip("0")
-
-    def _read_events_for_range(self, path: Path, start_date: date, end_date: date) -> list[dict]:
-        raw = path.read_text(encoding="utf-8")
-        lines = self._unfold_ics_lines(raw)
-
-        in_event = False
-        current: dict[str, str] = {}
-        events: list[dict] = []
-
-        for line in lines:
-            if line == "BEGIN:VEVENT":
-                in_event = True
-                current = {}
-                continue
-            if line == "END:VEVENT":
-                in_event = False
-                dt_raw = current.get("DTSTART", "")
-                dt = self._parse_dt(dt_raw)
-                if dt is None or not (start_date <= dt.date() <= end_date):
-                    continue
-                summary = (current.get("SUMMARY") or "Untitled event").strip()
-                events.append(
-                    {
-                        "title": summary,
-                        "time": self._format_time(dt, dt_raw),
-                        "date": dt.date().isoformat(),
-                        "day_label": dt.strftime("%A"),
-                        "sort_key": dt.isoformat(),
-                    }
-                )
-                continue
-            if not in_event or ":" not in line:
-                continue
-
-            key, value = line.split(":", 1)
-            key_name = key.split(";", 1)[0].strip().upper()
-            if key_name in {"DTSTART", "SUMMARY"} and key_name not in current:
-                current[key_name] = value.strip()
-
-        events.sort(key=lambda item: item.get("sort_key", ""))
-        for item in events:
-            item.pop("sort_key", None)
-        return events
+    def _read_events_for_range(self, path: Path, start_date: date, end_date: date) -> tuple[list[dict], list[str]]:
+        lines = self._unfold_ics_lines(path.read_text(encoding="utf-8"))
+        return read_calendar_intervals(lines, start_date, end_date)
 
     @staticmethod
     def _brief_for_event(event: dict, include_day: bool) -> str:
@@ -271,7 +209,7 @@ class CalendarSkill(BaseSkill):
         scope = "date" if query.startswith("calendar on ") else "today"
         try:
             scope, start_date, end_date = self._scope_from_query(query)
-            events = self._read_events_for_range(path, start_date, end_date)
+            events, issues = self._read_events_for_range(path, start_date, end_date)
         except Exception:
             return SkillResult(
                 success=False,
@@ -299,6 +237,11 @@ class CalendarSkill(BaseSkill):
             message = f"Calendar for {start_date.isoformat()}: {summary}"
         else:
             summary, message = self._build_schedule_copy(scope, events)
+        if issues and not events:
+            summary = "Calendar coverage is incomplete."
+            message = "I could not establish whether this calendar window is empty."
+        if issues:
+            message += " Calendar coverage is incomplete: " + ", ".join(issues) + "."
         widget = self._widget_payload(
             summary=message if scope == "date" else summary,
             events=events,
@@ -307,13 +250,22 @@ class CalendarSkill(BaseSkill):
             scope=scope,
             source_label=path.name,
         )
+        widget["coverage"] = {
+            "start": local_boundary(start_date).isoformat(),
+            "end": local_boundary(end_date + timedelta(days=1)).isoformat(),
+            "complete": not issues,
+            "issues": issues,
+        }
         if start_date == end_date:
             widget["date"] = start_date.isoformat()
 
         return SkillResult(
             success=True,
             message=message,
-            data={"connected": True, "events": events, "source_label": path.name, "setup_hint": "", "scope": scope},
+            data={
+                "connected": True, "events": events, "source_label": path.name,
+                "setup_hint": "", "scope": scope, "coverage": widget["coverage"],
+            },
             widget_data=widget,
             skill=self.name,
         )
