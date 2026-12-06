@@ -144,3 +144,54 @@ def test_unsupported_recurrence_marks_coverage_incomplete():
     ], DAY, DAY)
     assert len(rows) == 1
     assert issues == ["unresolved recurring events"]
+
+def test_partial_calendar_does_not_claim_order_or_complete_schedule():
+    from src.brief.awareness_brief import build_calendar_section
+    from src.brief.daily_brief import _build_calendar
+    from src.conversation.brief_followup_grounding import (
+        answer_first_foreground_calendar_event,
+        answer_grounded_brief_followup,
+        schedule_commitment_guard,
+        store_brief_widget,
+    )
+    from src.conversation.morning_brief_handler import calendar_result_to_brief_data
+
+    widget = snapshot(("Known appointment", "20261207T100000", "20261207T110000"))
+    widget["coverage"]["complete"] = False
+    widget["source_label"] = "fixture.ics"
+    state = {}
+    store_brief_widget(state, "calendar", widget, set_focus=True)
+
+    assert "incomplete" in answer_first_foreground_calendar_event("When is the first appointment?", widget)
+    for prompt in ("Tell me more about the first event.", "What do I have after that?"):
+        assert "incomplete" in answer_grounded_brief_followup(prompt, state, domain="calendar")
+    fallback = schedule_commitment_guard("What appointments are on my schedule?", state)
+    assert "incomplete" in fallback and "Known appointment" in fallback
+    brief_data = calendar_result_to_brief_data(state)
+    assert "Calendar coverage is incomplete." in build_calendar_section(brief_data).items
+    assert "Calendar coverage is incomplete." in _build_calendar(brief_data).items
+
+
+def test_calendar_followup_renders_normalized_instant_in_local_time():
+    from src.conversation.brief_followup_grounding import answer_first_foreground_calendar_event
+
+    widget = snapshot(("Known appointment", "20261207T100000", "20261207T110000"))
+    answer_text = answer_first_foreground_calendar_event("When is the first appointment?", widget)
+    assert "10:00 AM" in answer_text
+    assert "+00:00" not in answer_text
+
+def test_eastern_repeated_wall_time_uses_first_occurrence():
+    from src.skills.calendar_ics import _event_zone
+
+    try:
+        _event_zone("America/New_York")
+    except ZoneInfoNotFoundError:
+        pytest.skip("Eastern timezone rules unavailable on this host")
+    day = date(2027, 11, 7)
+    rows, issues = read_calendar_intervals([
+        "BEGIN:VCALENDAR", "BEGIN:VEVENT", "DTSTART;TZID=America/New_York:20271107T013000",
+        "DTEND;TZID=America/New_York:20271107T023000", "END:VEVENT", "END:VCALENDAR",
+    ], day, day)
+    assert issues == []
+    assert rows[0]["start"] == "2027-11-07T05:30:00+00:00"
+    assert rows[0]["end"] == "2027-11-07T07:30:00+00:00"

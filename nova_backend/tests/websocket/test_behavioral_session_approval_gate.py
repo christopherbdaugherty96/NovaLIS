@@ -597,3 +597,18 @@ def test_real_websocket_composes_grant_issuance_consumption_and_replay_refusal(m
             second_ws.send_json({"type": "chat", "text": "yes"})
             _receive_completed_turn(second_ws)
         assert dispatch.call_count == 1
+
+def test_pending_file_approval_keeps_calendar_interval_handler_out_of_approval_turn(monkeypatch):
+    _install_session_gate_baseline(
+        monkeypatch, {"open documents": Invocation(capability_id=22, params={"target": "documents"})},
+    )
+    ws = _ScriptedWebSocket(["open documents", "Do I have a two-hour gap tomorrow?", "cancel"])
+    with (
+        patch("src.websocket.session_handler.answer_calendar_interval") as interval_answer,
+        patch.object(brain_server, "invoke_governed_capability") as execute,
+    ):
+        asyncio.run(brain_server.websocket_endpoint(ws))
+
+    assert any("open_file_folder" in text or "Cap 22" in text for text in _chat_messages(ws))
+    interval_answer.assert_not_called()
+    execute.assert_not_called()

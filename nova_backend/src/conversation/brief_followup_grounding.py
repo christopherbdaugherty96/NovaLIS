@@ -6,6 +6,7 @@ from hashlib import sha256
 from typing import Any
 
 from src.brief.auralis_today import DECISION_ITEM_PREFIXES
+from src.tasks.local_time import as_local
 
 DISCUSSION_MARKERS = (
     "tell me more",
@@ -753,6 +754,8 @@ def _calendar_lines(state: dict[str, Any]) -> list[str]:
     summary = _clip(state.get("last_calendar_summary"))
     events = _sorted_calendar_events(list(state.get("last_calendar_events") or []))
     lines = [f"- summary: {summary}"] if summary else []
+    if _calendar_incomplete(state.get("brief_calendar")):
+        lines.append("- Calendar coverage is incomplete.")
     for index, event in enumerate(events[:5], start=1):
         line = _calendar_event_line(dict(event or {}), index)
         if line:
@@ -760,9 +763,19 @@ def _calendar_lines(state: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _calendar_incomplete(calendar: dict[str, Any] | None) -> bool:
+    data = _unwrap_widget_data(calendar) if isinstance(calendar, dict) else {}
+    return (data.get("coverage") or {}).get("complete") is False
+
+
 def _calendar_event_line(row: dict[str, Any], index: int) -> str:
     title = _clip(row.get("summary") or row.get("title"))
-    when = _clip(row.get("start") or row.get("dtstart") or row.get("time"), 120)
+    start = _parse_calendar_time(row)
+    when = _clip(row.get("time") or row.get("start") or row.get("dtstart"), 120)
+    if start is not None and start.utcoffset() is not None:
+        local = as_local(start)
+        label = "All day" if row.get("all_day") else local.strftime("%I:%M %p").lstrip("0")
+        when = f"{local:%Y-%m-%d} {label}"
     if not title:
         return ""
     return f"- {index}. {title}" + (f" at {when}" if when else "")
@@ -1035,9 +1048,9 @@ def answer_first_foreground_calendar_event(text: str, calendar: dict[str, Any] |
     if calendar.get("status") != "ok" or calendar.get("connected") is not True:
         return "I can't tell when the first event is because the preceding calendar result was unavailable."
     events = _sorted_calendar_events(list(calendar.get("events") or []))
+    if _calendar_incomplete(calendar):
+        return "The calendar coverage is incomplete, so I can't verify the first event."
     if not events:
-        if (calendar.get("coverage") or {}).get("complete") is False:
-            return "The calendar coverage is incomplete, so I can't verify the first event."
         return "There is no first event in the calendar result I just showed."
     return "First event in the calendar result:\n" + _calendar_event_line(events[0], 1)
 
@@ -1048,6 +1061,8 @@ def _answer_calendar_followup(query: str, state: dict[str, Any]) -> str:
     if not events and not summary:
         return "I do not have loaded calendar facts to answer from yet."
     target = _ordinal_index(query)
+    if _calendar_incomplete(state.get("brief_calendar")) and (target is not None or "after that" in query.lower()):
+        return "The calendar coverage is incomplete, so I can't verify the event order."
     if target is not None:
         selected = _remember_active_calendar_event(state, events, target)
         if selected is None:
