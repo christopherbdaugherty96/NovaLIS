@@ -92,16 +92,16 @@ def record_rejected_or_unsupported(
     return fact
 
 
-def render_session_activity_recap(
+def session_activity_items(
     *,
     session_id: str,
     activity_facts: Iterable[Mapping[str, Any]] = (),
     receipts: Iterable[Mapping[str, Any]] | None = None,
-) -> str:
-    """Render only facts correlated to the exact current server session."""
+) -> list[dict[str, Any]]:
+    """Collect structured facts correlated to this server session."""
     trusted_session_id = str(session_id or "").strip()
     if not trusted_session_id:
-        return _empty_recap()
+        return []
 
     source_receipts = (
         list(receipts)
@@ -116,12 +116,23 @@ def render_session_activity_recap(
     items.extend(_unsupported_activity_items(trusted_session_id, activity_facts))
     items.sort(key=lambda item: (str(item.get("timestamp_utc") or ""), str(item.get("stable_id") or "")))
 
+    return items
+
+
+def render_session_activity_recap(
+    *,
+    session_id: str,
+    activity_facts: Iterable[Mapping[str, Any]] = (),
+    receipts: Iterable[Mapping[str, Any]] | None = None,
+) -> str:
+    """Render the explicit diagnostic activity recap."""
+    items = session_activity_items(session_id=session_id, activity_facts=activity_facts, receipts=receipts)
     if not items:
         return _empty_recap()
 
     lines = ["What I can verify from current-session evidence:"]
     for item in items:
-        lines.append(_render_item(item))
+        lines.append(render_activity_item(item))
     lines.extend(
         [
             "",
@@ -318,7 +329,7 @@ def _unsupported_activity_items(
     return items
 
 
-def _render_item(item: Mapping[str, Any]) -> str:
+def render_activity_item(item: Mapping[str, Any]) -> str:
     classification = str(item.get("classification") or "unknown_unverified")
     label = str(item.get("label") or "Governed action")
     capability_id = int(item.get("capability_id") or 0)
