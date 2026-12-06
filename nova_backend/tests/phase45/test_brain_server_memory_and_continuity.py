@@ -1231,7 +1231,7 @@ def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
 
     monkeypatch.setattr(brain_server, "invoke_governed_text_command", calendar)
     monkeypatch.setattr(brain_server, "invoke_governed_capability", memory)
-    source = "Where did that information come from?"
+    source = "Where did you get that information?"
     ws = _ScriptedWebSocket([
         {"type": "chat", "text": "weather"},
         {"type": "chat", "text": "calendar", "silent_widget_refresh": True},
@@ -1246,6 +1246,10 @@ def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
         {"type": "chat", "text": source},
         {"type": "chat", "text": "Show my reminders"},
         {"type": "chat", "text": source},
+        {"type": "chat", "text": "What is the source for the earlier calendar?"},
+        {"type": "chat", "text": source},
+        {"type": "chat", "text": "hello"},
+        {"type": "chat", "text": source},
     ])
     asyncio.run(brain_server.websocket_endpoint(ws))
     answers = _chat_messages(ws)
@@ -1253,7 +1257,11 @@ def test_source_questions_follow_foreground_calendar_and_memory(monkeypatch):
     assert any("no matching record" in answer for answer in answers)
     assert any("Saved memory records: MEM-EXAMPLE (explicit_user_save)" in answer for answer in answers)
     assert any("Calendar source: example.ics" in answer for answer in answers)
-    assert "Which answer or saved memory record" in answers[-1]
+    reminder_source_indices = [i for i, answer in enumerate(answers) if "locally saved reminders" in answer]
+    assert len(reminder_source_indices) == 2
+    before, after = reminder_source_indices
+    assert any("Calendar source: example.ics" in answer for answer in answers[before + 1:after])
+    assert "I don't have source evidence" in answers[-1]
 
 
 @pytest.mark.parametrize("saved_count", [0, 2])
@@ -1419,3 +1427,85 @@ def test_reminder_status_reads_keep_completed_out_of_due(tmp_path):
         "completed": {"completed"},
     }.items():
         assert {row["title"] for row in store.list_reminders(scope, now=now)} == expected
+
+@pytest.mark.parametrize(
+    ("domain", "status", "expected"),
+    [
+        ("calendar", "populated", "Calendar source: foreground.ics"),
+        ("calendar", "empty", "Calendar source: foreground.ics"),
+        ("calendar", "unavailable", "calendar was unavailable"),
+        ("memory", "populated", "MEM-CEDAR (explicit_user_save)"),
+        ("memory", "empty", "no matching record"),
+        ("memory", "unavailable", "memory result was unavailable"),
+        ("reminders", "populated", "locally saved reminders"),
+        ("reminders", "empty", "locally saved reminders"),
+        ("reminders", "unavailable", "saved reminders were unavailable"),
+        ("weather", "populated", "Fixture Weather"),
+        ("weather", "unavailable", "Weather was unavailable"),
+    ],
+)
+def test_foreground_sources_ignore_silent_calendar_refresh(monkeypatch, tmp_path, domain, status, expected):
+    from src.durability.corruption import StateCorruptError
+
+    command = {
+        "calendar": "calendar",
+        "memory": "memory search cedar",
+        "reminders": "Show my active reminders",
+        "weather": "weather",
+    }[domain]
+    calendar_reads = 0
+    invocations = []
+
+    async def widget(_governor, text, _sid, **kwargs):
+        nonlocal calendar_reads
+        invocations.append(text)
+        if text.casefold() == "weather":
+            if status == "unavailable":
+                return None, None
+            return None, ActionResult.ok("Cloudy.", data={
+                "widget": {"type": "weather", "data": {"summary": "Cloudy.", "provider": "Fixture Weather"}},
+            })
+        assert text == "calendar"
+        calendar_reads += 1
+        if domain == "calendar" and calendar_reads == 1 and status == "unavailable":
+            return None, None
+        is_foreground = calendar_reads == 1
+        return None, ActionResult.ok("Fixture calendar.", data={
+            "widget": {
+                "type": "calendar", "status": "ok", "connected": True, "date": "2026-12-05",
+                "source_label": "foreground.ics" if is_foreground else "background.ics",
+                "events": [{"title": "Cedar", "time": "9:00 AM"}] if status == "populated" else [],
+            },
+        })
+
+    async def memory(_governor, capability, params, **kwargs):
+        invocations.append(capability)
+        assert capability == 61 and params["action"] == "search"
+        if status == "unavailable":
+            return ActionResult.failure("Saved memory unavailable.")
+        records = [{"id": "MEM-CEDAR", "source": "explicit_user_save"}] if status == "populated" else []
+        return ActionResult.ok("Fixture memory.", data={"memory_items": records})
+
+    def reminders(_store, _scope):
+        if status == "unavailable":
+            raise StateCorruptError("reminders", tmp_path / "reminders.json", "synthetic unreadable state")
+        return [{"title": "Cedar"}] if status == "populated" else []
+
+    monkeypatch.setattr(brain_server, "invoke_governed_text_command", widget)
+    monkeypatch.setattr(brain_server, "invoke_governed_capability", memory)
+    monkeypatch.setattr(brain_server.NotificationScheduleStore, "list_reminders", reminders)
+    turns = [
+        {"type": "chat", "text": command, "turn_id": "ui-turn-81-1"},
+        {"type": "chat", "text": "calendar", "turn_id": "ui-turn-81-2", "silent_widget_refresh": True},
+        {"type": "chat", "text": "Where did you get that information?", "turn_id": "ui-turn-81-3"},
+    ]
+    ws = _ScriptedWebSocket(turns)
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    source_turn = [
+        frame for frame in ws.sent_messages
+        if frame.get("turn_id") == "ui-turn-81-3" and frame["type"] in {"chat", "chat_done"}
+    ]
+    assert [frame["type"] for frame in source_turn] == ["chat", "chat_done"]
+    assert expected in source_turn[0]["message"]
+    assert "background.ics" not in source_turn[0]["message"]
+    assert len(invocations) == (1 if domain == "reminders" else 2)
