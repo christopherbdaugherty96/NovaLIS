@@ -43,10 +43,10 @@ let manualTurnTerminalState = "Idle";
 let manualTurnTimeoutTimer = null;
 let suppressWidgetHydrationUntil = 0;
 let morningState = {
-  weather: "Loading...",
-  news: "Loading...",
-  system: "Loading...",
-  calendar: "Loading...",
+  weather: "Not refreshed.",
+  news: "Not refreshed.",
+  system: "Not refreshed.",
+  calendar: "Not refreshed.",
 };
 let memoryPendingActionState = null;
 let memoryOverviewState = {

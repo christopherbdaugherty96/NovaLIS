@@ -28,21 +28,22 @@ def _extract_js_function(source: str, name: str) -> str:
     raise AssertionError(f"Could not extract function {name}")
 
 
-def test_websocket_open_hydrates_dashboard_widgets():
+def test_websocket_open_does_not_dispatch_governed_widget_refreshes():
     source = CHAT_NEWS_PATH.read_text(encoding="utf-8")
     match = re.search(r"ws\.onopen\s*=\s*\(\)\s*=>\s*\{(?P<body>.*?)\};", source, flags=re.DOTALL)
     assert match is not None
     body = match.group("body")
-    assert "startWidgetAutoRefresh()" in body
-    assert "scheduleStartupHydration()" in body
+    assert "startWidgetAutoRefresh()" not in body
+    assert "scheduleStartupHydration()" not in body
 
 
-def test_dashboard_starts_widget_auto_refresh_scheduler():
+def test_dashboard_refreshes_only_from_explicit_controls():
     source = CHAT_NEWS_PATH.read_text(encoding="utf-8")
-    assert "function startWidgetAutoRefresh()" in source
-    assert "setInterval(() => {" in source
-    assert "WIDGET_AUTO_REFRESH_INTERVAL_MS" in source
-    assert "if (!document.hidden) hydrateDashboardWidgets();" in source
+    assert 'window.addEventListener("focus", hydrateDashboardWidgets)' not in source
+    assert 'if (!document.hidden) hydrateDashboardWidgets();' not in source.split('function startWidgetAutoRefresh()', 1)[0]
+    assert 'snapshotRefreshBtn.addEventListener("click", hydrateDashboardWidgets)' in source
+    assert 'weatherRefreshBtn.addEventListener("click"' in source
+    assert 'newsRefreshBtn.addEventListener("click"' in source
 
 
 def test_dashboard_stops_auto_refresh_on_socket_close():

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -146,7 +147,7 @@ def _validate_uri(uri: str, kind: URLHandoffKind) -> str:
             or parsed.username is not None
             or parsed.password is not None
             or parsed.path not in {"", "/"}
-            or parsed.query
+            or (parsed.query and (parsed.path != "/" or re.fullmatch(r"launch=[0-9a-f]{32}", parsed.query) is None))
             or parsed.fragment
         ):
             raise URLHandoffAdmissionError(

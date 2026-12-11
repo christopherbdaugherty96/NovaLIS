@@ -370,11 +370,10 @@ def test_intro_cards_use_verified_language_only_for_verified_stored_providers():
     assert all(word not in " ".join(card["copy"] for card in stored_healthy["introCards"]) for word in ("fresh", "connected"))
 
 
-def test_privacy_copy_describes_automatic_connected_surface_refreshes():
+def test_privacy_copy_describes_manual_dashboard_refreshes():
     chat_news = _read(STATIC / "dashboard-chat-news.js")
 
-    assert 'network: "Only when asked"' not in chat_news
-    assert "Enabled connected dashboard surfaces may refresh weather, calendar, or news during startup and refresh." in chat_news
+    assert "Dashboard data refreshes only when requested. Explicit requests may use connected network paths." in chat_news
 
 
 def test_connection_cards_keep_configuration_distinct_from_verified_connection():

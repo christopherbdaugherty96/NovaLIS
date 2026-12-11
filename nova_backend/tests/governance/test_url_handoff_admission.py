@@ -233,6 +233,7 @@ def test_outcome_evidence_failure_reports_attempted_handoff(monkeypatch):
         "http://127.0.0.1:8000",
         "http://127.0.0.2:8123",
         "http://[::1]:8000",
+        "http://127.0.0.1:8000/?launch=0123456789abcdef0123456789abcdef",
     ],
 )
 def test_startup_dashboard_handoff_is_exact_user_initiated_loopback(
@@ -268,6 +269,10 @@ def test_startup_dashboard_handoff_is_exact_user_initiated_loopback(
         "http://192.168.1.10:8000",
         "http://127.0.0.1:8000/other",
         "http://127.0.0.1:8000?token=secret",
+        "http://127.0.0.1:8000/?launch=short",
+        "http://127.0.0.1:8000/?launch=0123456789abcdef0123456789abcdef&next=https://example.com",
+        "http://127.0.0.1:8000/other?launch=0123456789abcdef0123456789abcdef",
+        "http://127.0.0.1:8000/?launch=0123456789abcdef0123456789abcdef#fragment",
         "http://user@127.0.0.1:8000",
         "http://127.0.0.1",
     ],
