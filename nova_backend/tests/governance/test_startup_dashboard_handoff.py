@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import psutil
@@ -35,7 +36,7 @@ def test_dashboard_uses_governed_os_handoff_without_candidate_probe(monkeypatch)
 
     assert daemon._open_dashboard(open_as_app=True) is True
     assert len(calls) == 1
-    assert calls[0]["uri"] == daemon.BASE_URL
+    assert re.fullmatch(rf"{re.escape(daemon.BASE_URL)}/\?launch=[0-9a-f]{{32}}", str(calls[0]["uri"]))
     assert calls[0]["kind"] is daemon.URLHandoffKind.STARTUP_DASHBOARD
     assert str(calls[0]["request_id"]).startswith("startup-dashboard-")
 
@@ -43,6 +44,21 @@ def test_dashboard_uses_governed_os_handoff_without_candidate_probe(monkeypatch)
     assert "_windows_app_browser_candidates" not in source
     assert "webbrowser.open" not in source
     assert "--app=" not in source
+
+
+def test_each_dashboard_handoff_uses_a_fresh_local_navigation(monkeypatch):
+    daemon = _load_start_daemon()
+    calls: list[str] = []
+    monkeypatch.setattr(
+        daemon,
+        "open_governed_url_handoff",
+        lambda **kwargs: calls.append(str(kwargs["uri"])) or True,
+    )
+
+    assert daemon._open_dashboard() is True
+    assert daemon._open_dashboard() is True
+    assert len(calls) == 2 and calls[0] != calls[1]
+    assert all(uri.startswith(f"{daemon.BASE_URL}/?launch=") for uri in calls)
 
 
 def test_dashboard_admission_failure_is_truthful_and_attempts_nothing(monkeypatch):

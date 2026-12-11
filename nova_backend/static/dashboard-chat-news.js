@@ -2393,7 +2393,6 @@ function scheduleManualTurnTimeout(turnId) {
     appendChatMessage("assistant", message, null, "Timed out");
     clearActiveManualTurn("Timed Out", "The active turn timed out before Nova confirmed completion.");
     reconnectForStop();
-    startWidgetAutoRefresh();
     if (typeof probeRuntimeHealthOnce === "function") probeRuntimeHealthOnce();
     if (workflowFocusState.awaitingResponse) {
       workflowFocusState.status = "Needs adjustment";
@@ -2890,9 +2889,7 @@ function connectWebSocket() {
     renderIntroPage();
     renderHomeLaunchWidget();
     renderSettingsPage();
-    startWidgetAutoRefresh();
     startMorningFallbackTimer();
-    scheduleStartupHydration();
   };
 
   ws.onmessage = (e) => {
@@ -3096,7 +3093,6 @@ function connectWebSocket() {
             renderWorkflowFocusWidget();
           }
           clearActiveManualTurn("Completed", "Nova completed the active turn.");
-          startWidgetAutoRefresh();
         }
         if (!manualTurnInFlight && waitingForAssistant) {
           waitingForAssistant = false;
@@ -3140,7 +3136,6 @@ function connectWebSocket() {
           if (manualTurnInFlight && (msg.turn_id === activeManualTurnId || rejectsActiveInput)) {
             clearActiveManualTurn("Failed", message);
             updateWorkflowFocusFromError(message);
-            startWidgetAutoRefresh();
           }
         }
         break;
@@ -4300,7 +4295,7 @@ async function refreshPrivacyPanel() {
   const items = {
     listening: "Off in the background (only when you press Talk)",
     background: "No hidden general background activity",
-    network: "Enabled connected dashboard surfaces may refresh weather, calendar, or news during startup and refresh. Explicit requests can also use network paths.",
+    network: "Dashboard data refreshes only when requested. Explicit requests may use connected network paths.",
     execution: "Governed",
   };
 
@@ -4613,10 +4608,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       scheduleWebSocketReconnect(0);
-      hydrateDashboardWidgets();
     }
   });
-  window.addEventListener("focus", hydrateDashboardWidgets);
   window.addEventListener("beforeunload", () => stopLiveHelpSession("", false));
   ensureSingleWelcomeMessage();
   showFirstRunGuideIfNeeded();
@@ -4660,6 +4653,12 @@ window.addEventListener("DOMContentLoaded", () => {
 
   const newsRefreshBtn = $("btn-news-refresh");
   if (newsRefreshBtn) newsRefreshBtn.addEventListener("click", () => safeWSSend({ text: "news", silent_widget_refresh: true }));
+
+  const weatherRefreshBtn = $("btn-weather-refresh");
+  if (weatherRefreshBtn) weatherRefreshBtn.addEventListener("click", () => safeWSSend({ text: "weather", silent_widget_refresh: true }));
+
+  const snapshotRefreshBtn = $("btn-morning-refresh");
+  if (snapshotRefreshBtn) snapshotRefreshBtn.addEventListener("click", hydrateDashboardWidgets);
 
   const morningCalendarConnectBtn = $("btn-morning-calendar-connect");
   if (morningCalendarConnectBtn) morningCalendarConnectBtn.addEventListener("click", () => {

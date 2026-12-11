@@ -265,8 +265,11 @@ def _open_dashboard(open_as_app: bool = False) -> bool:
             "direct browser execution is disabled."
         )
     try:
+        # The token distinguishes this local dashboard navigation from any
+        # prior browser page state. It carries no user or credential data.
+        dashboard_uri = f"{BASE_URL}/?launch={uuid.uuid4().hex}"
         accepted = open_governed_url_handoff(
-            uri=BASE_URL,
+            uri=dashboard_uri,
             kind=URLHandoffKind.STARTUP_DASHBOARD,
             request_id=f"startup-dashboard-{uuid.uuid4().hex}",
             session_id="startup-daemon",

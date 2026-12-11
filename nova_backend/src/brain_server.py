@@ -234,7 +234,13 @@ async def _enforce_local_http_boundary(request: Request, call_next):
     violation = describe_http_rebinding_violation(request)
     if violation:
         return JSONResponse(status_code=403, content={"detail": violation})
-    return await call_next(request)
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or (path.startswith("/static/") and path.endswith((".html", ".js"))):
+        # Keep the browser's saved dashboard assets, but require validation
+        # against the running installation before they are reused.
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
 
 # Phase-build lock marker for runtime auditor and governance checks.
 # Phase 4 keeps 4.2 modules runtime-locked unless a build promotes phase.
