@@ -4598,14 +4598,21 @@ async def run_websocket_session(
                             fallback_calendar_widget,
                         )
                 else:
+                    calendar_status = str(calendar_widget.get("status") or "").strip().lower()
+                    if calendar_status == "not_connected":
+                        calendar_failure = "Your calendar is not connected. Add a local .ics file in Settings to see your schedule."
+                    elif calendar_status == "unavailable":
+                        calendar_failure = "Calendar data is currently unavailable. I could not verify your schedule."
+                    else:
+                        calendar_failure = _personality_failure_message("Calendar capability is temporarily unavailable")
                     if not silent_widget_refresh:
-                        await send_chat_message(ws, _personality_failure_message("Calendar capability is temporarily unavailable"), tone_domain="daily")
+                        await send_chat_message(ws, calendar_failure, tone_domain="daily")
                     if isinstance(calendar_widget, dict) and calendar_widget.get("type") == "calendar":
                         store_brief_widget(session_state, "calendar", calendar_widget, set_focus=not silent_widget_refresh)
                         await send_widget_message(
                             ws,
                             "calendar",
-                            "Calendar is currently unavailable.",
+                            calendar_failure,
                             calendar_widget,
                         )
                     else:
