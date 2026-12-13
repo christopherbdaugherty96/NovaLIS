@@ -23,6 +23,7 @@ from src.providers.synthetic_hosted_pilot import (
     PURPOSE,
     SYNTHETIC_KEY,
     SyntheticHostedPilot,
+    prepare_live_pilot,
     prepare_proposed_pilot,
 )
 from src.settings.runtime_settings_store import RuntimeSettingsStore
@@ -46,6 +47,7 @@ def pilot_app(monkeypatch, tmp_path, request):
     mode = getattr(request, "param", "original")
     proposed = mode.startswith("proposed")
     from src import brain_server
+    from src.llm.llm_manager import llm_manager
 
     monkeypatch.delenv("NOVA_RUNTIME_PROFILE", raising=False)
     monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
@@ -176,6 +178,10 @@ def pilot_app(monkeypatch, tmp_path, request):
     def unexpected_io(*args, **kwargs):
         pytest.fail("Real DNS or HTTP session attempted during offline acceptance.")
 
+    # Trust-status startup probes the local Ollama loopback endpoint in a
+    # background task. It is outside this hosted pilot and must not race the
+    # global external-I/O guard after a WebSocket test closes.
+    monkeypatch.setattr(llm_manager, "health_check", lambda: False)
     monkeypatch.setattr("src.governor.network_mediator.socket.getaddrinfo", unexpected_io)
     monkeypatch.setattr("src.governor.network_mediator.requests.Session", unexpected_io)
     monkeypatch.setattr(brain_server.RUNTIME_GOVERNOR, "synthetic_hosted_pilot", pilot)
@@ -569,6 +575,72 @@ def test_proposed_composition_has_no_implicit_activation(monkeypatch):
     assert prepare_proposed_pilot() is None
     with pytest.raises(ValueError, match="requires isolated"):
         prepare_proposed_pilot(enabled=True)
+
+
+def test_live_composition_is_default_off_and_requires_isolation(monkeypatch):
+    monkeypatch.setenv("NOVA_HOSTED_PILOT_ENABLED", "1")
+    assert prepare_live_pilot() is None
+    with pytest.raises(ValueError, match="requires isolated"):
+        prepare_live_pilot(enabled=True)
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
+def test_live_transport_seam_uses_isolated_key_and_mocked_network(pilot_app, monkeypatch):
+    from src.governor.network_mediator import NetworkMediator
+
+    key = "isolated-live-test-key"
+    pilot_app.credentials.save_key("openai", key)
+    pilot = prepare_live_pilot(
+        enabled=True, credentials=pilot_app.credentials, usage=pilot_app.usage,
+        evidence_sink=pilot_app.mediator._disclosure_evidence_sink,
+        ledger=LedgerWriter(pilot_app.usage_path.parent / "live-network.jsonl"),
+    )
+    assert type(pilot._mediator) is NetworkMediator
+    assert os.environ["OPENAI_API_KEY"] == "unrelated-key"
+    assert pilot_app.governor.synthetic_hosted_pilot is pilot_app.pilot
+    sends = []
+
+    def send(**kwargs):
+        sends.append(kwargs)
+        assert kwargs["url"] == "https://api.openai.com/v1/responses"
+        assert kwargs["headers"]["Authorization"] == f"Bearer {key}"
+        assert kwargs["allow_redirects"] is False
+        return SimpleNamespace(
+            status_code=200, content=b"{}", is_redirect=False, is_permanent_redirect=False,
+            raise_for_status=lambda: None,
+            json=lambda: {"model": PROPOSED_MODEL, "service_tier": "default",
+                          "output_text": "Synthetic advisory reply.",
+                          "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}},
+        )
+
+    monkeypatch.setattr(pilot._mediator, "_new_session", lambda: SimpleNamespace(
+        request=send, cookies=SimpleNamespace(clear=lambda: None),
+    ))
+    monkeypatch.setattr(pilot._mediator, "_resolve_host", pilot_app.mediator._resolve_host)
+    pilot_app.governor.synthetic_hosted_pilot = pilot
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["cost_nanos"] == 11_250
+    assert len(sends) == len(pilot_app.dns_calls) == 1
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
+def test_live_transport_seam_denies_stale_credential_before_io(pilot_app, monkeypatch):
+    pilot_app.credentials.save_key("openai", "isolated-live-test-key")
+    pilot = prepare_live_pilot(
+        enabled=True, credentials=pilot_app.credentials, usage=pilot_app.usage,
+        evidence_sink=pilot_app.mediator._disclosure_evidence_sink,
+        ledger=LedgerWriter(pilot_app.usage_path.parent / "live-network.jsonl"),
+    )
+    pilot_app.credentials.save_key("openai", "rotated-test-key")
+    monkeypatch.setattr(pilot._mediator, "_new_session", lambda: pytest.fail("HTTP attempted"))
+    monkeypatch.setattr(pilot._mediator, "_resolve_host", lambda host: pytest.fail("DNS attempted"))
+    pilot_app.governor.synthetic_hosted_pilot = pilot
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        assert send_turn(ws)["hosted_attempt_state"] == "denied"
+    assert json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"] == {}
 
 
 @pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
