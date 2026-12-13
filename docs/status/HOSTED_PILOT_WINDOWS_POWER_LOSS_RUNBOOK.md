@@ -1,8 +1,15 @@
 # Hosted pilot Windows power-loss proof — review draft
 
-Status: offline controller and synthetic external mock-receipt capture exercised;
-Azure execution and actual provider-path correlation remain unverified. This
-document grants no provider or VM authority.
+Status: offline controller and Nova mocked provider-transport receipt capture
+exercised; Azure execution remains unverified. This document grants no provider
+or VM authority.
+
+PR #563's two WebSocket certification tests wait for the startup greeting and
+`chat_done` before closing. Their CI pass establishes orderly post-startup
+disconnect. It does not establish reliability of a client that disconnects
+immediately after the handshake. Existing startup-handoff tests separately
+exercise disconnect/cancellation while initialization is pending; no broader
+immediate-disconnect guarantee is claimed.
 
 ## Scope and invariant
 
@@ -62,19 +69,30 @@ process; it does not prove hypervisor-level durability.
 ## Power cut and recovery sequence
 
 Run the controller from outside the VM with `run --mode azure`, passing exact
-resource group, VM name, SSH target, remote Python/script paths, guest root,
-and a fresh external evidence directory. The controller must see a phase marker
+subscription ID, resource group ID, VM ID, persistent disk ID, static public
+IP, VM name, SSH
+target, remote Python/script paths, guest root, and a fresh external evidence
+directory. It checks the active subscription and all three Azure resource IDs
+before the run, before each abrupt stop, and after each restart. The SSH target
+must match the approved VM public IP. A changed ID or IP,
+an ephemeral disk, or a group outside `nova-hosted-proof-xxxxxxxx` stops the run.
+The controller must see a phase marker
 over SSH and flush it locally before issuing `az vm stop --skip-shutdown`.
 Then it must start the VM, reconnect to the same disk, and run the verifier.
 Every case uses a fresh isolated guest directory. A failed or ambiguous case
 stops the run; do not reauthorize or send a provider request to force a pass.
+Connection-readiness polling may repeat after reboot. Accounting recovery
+verification runs **once** per crash point; failures are written to external
+evidence and never retried as if they were connection errors. The verifier
+hashes all three accounting files before reauthorization or fail-closed state
+checks can change local files.
 
-The controller records one synthetic mock-send receipt before each settlement
-cut and zero before each reservation cut. The remaining end-to-end check must
-correlate the existing mocked provider transport's actual send receipts with
-the accounting witness across a forced power cut. The accounting controller
-does not itself prove the transport send boundary. No live provider may be
-enabled until that check and all 12 hypervisor interruption cases pass on
+The controller records one receipt from Nova's offline mocked provider
+transport before each settlement cut and zero before each reservation cut.
+The mocked transport checks the durable reservation and disclosure evidence
+at its invocation point. On Windows, the controller must prove that the same
+receipt sequence and accounting witness survive each real hypervisor power
+cut. No live provider may be enabled until all 12 interruption cases pass on
 Windows.
 
 ## Cleanup and verification
