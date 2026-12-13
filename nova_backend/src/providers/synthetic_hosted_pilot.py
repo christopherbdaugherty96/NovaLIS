@@ -17,12 +17,14 @@ from src.governor.disclosure_policy import (
     DisclosureGrant,
     DisclosurePolicy,
     InitiationClass,
+    JsonlDisclosureEvidenceSink,
     ProviderClass,
     TransportClass,
 )
 from src.governor.disclosure_transport import HttpDisclosureContext, disclosure_facts
 from src.governor.exceptions import DisclosureDeniedError, NetworkMediatorError
-from src.governor.network_mediator import OfflineNetworkMediator
+from src.governor.network_mediator import NetworkMediator, OfflineNetworkMediator
+from src.ledger.writer import LedgerWriter
 from src.providers.openai_responses_lane import OpenAIResponsesLane
 from src.usage.provider_usage_store import PilotBudgetError, ProviderUsageStore
 
@@ -66,8 +68,8 @@ def _pilot_payload(fixture: str, *, proposed_contract: bool) -> dict:
     return payload
 
 
-def _pilot_headers() -> dict[str, str]:
-    return {"Authorization": f"Bearer {SYNTHETIC_KEY}", "Content-Type": "application/json"}
+def _pilot_headers(key: str = SYNTHETIC_KEY) -> dict[str, str]:
+    return {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
 
 def _pilot_facts(payload, headers):
@@ -88,6 +90,44 @@ def prepare_proposed_pilot(
         raise ValueError("Offline composition requires isolated credentials, accounting and evidence.")
 
     facts = _pilot_facts(_pilot_payload("cedar", proposed_contract=True), _pilot_headers())
+    policy = _proposed_policy(facts)
+    mediator = OfflineNetworkMediator(
+        session_factory=mock_session_factory, resolve_host=mock_resolve_host,
+        disclosure_policy=policy, disclosure_evidence_sink=evidence_sink,
+    )
+    return SyntheticHostedPilot(credentials, usage, mediator, proposed_contract=True)
+
+
+def prepare_live_pilot(
+    *, enabled: bool = False, credentials=None, usage=None, evidence_sink=None, ledger=None,
+) -> SyntheticHostedPilot | None:
+    """Prepare a live-capable pilot only for explicit isolated composition.
+
+    Production bootstrap does not call this factory. It does not initialize
+    accounting, grant execution, or send a request.
+    """
+    if enabled is not True:
+        return None
+    if any(item is None for item in (credentials, usage, evidence_sink, ledger)):
+        raise ValueError("Live composition requires isolated credentials, accounting, evidence and ledger.")
+    if not isinstance(evidence_sink, JsonlDisclosureEvidenceSink) or not isinstance(ledger, LedgerWriter):
+        raise TypeError("Live composition requires durable local evidence and ledger writers.")
+    if credentials.injects_environment:
+        raise ValueError("Live pilot credentials must not enter the process environment.")
+    key, _generation = credentials.get_key_with_generation("openai")
+    if not key or key == SYNTHETIC_KEY:
+        raise ValueError("A distinct isolated provider credential is required.")
+    facts = _pilot_facts(_pilot_payload("cedar", proposed_contract=True), _pilot_headers(key))
+    mediator = NetworkMediator(
+        disclosure_policy=_proposed_policy(facts), disclosure_evidence_sink=evidence_sink,
+    )
+    mediator.ledger = ledger
+    return SyntheticHostedPilot(
+        credentials, usage, mediator, proposed_contract=True, live_transport=True,
+    )
+
+
+def _proposed_policy(facts) -> DisclosurePolicy:
     policy = DisclosurePolicy(
         version="proposed-synthetic-openai-v1",
         grants=(DisclosureGrant(
@@ -107,11 +147,7 @@ def prepare_proposed_pilot(
             initiations=frozenset({InitiationClass.USER_INITIATED}),
         ),),
     )
-    mediator = OfflineNetworkMediator(
-        session_factory=mock_session_factory, resolve_host=mock_resolve_host,
-        disclosure_policy=policy, disclosure_evidence_sink=evidence_sink,
-    )
-    return SyntheticHostedPilot(credentials, usage, mediator, proposed_contract=True)
+    return policy
 
 
 class SyntheticHostedPilot:
@@ -119,9 +155,13 @@ class SyntheticHostedPilot:
 
     def __init__(
         self, credentials: ConnectionsStore, usage: ProviderUsageStore,
-        mediator: OfflineNetworkMediator, *, proposed_contract: bool = False,
+        mediator: OfflineNetworkMediator | NetworkMediator, *, proposed_contract: bool = False,
+        live_transport: bool = False,
     ):
-        if not isinstance(mediator, OfflineNetworkMediator):
+        if live_transport:
+            if type(mediator) is not NetworkMediator or not proposed_contract:
+                raise TypeError("Live pilot requires the proposed contract and exact NetworkMediator.")
+        elif not isinstance(mediator, OfflineNetworkMediator):
             raise TypeError("Synthetic hosted pilot requires an offline NetworkMediator.")
         if credentials.injects_environment:
             raise ValueError("Synthetic credentials require an isolated Connections store.")
@@ -131,6 +171,8 @@ class SyntheticHostedPilot:
         self._proposed_contract = proposed_contract
         self._halted = False
         self._authorized_credential = credentials.get_key_with_generation("openai")
+        if not live_transport and self._authorized_credential[0] != SYNTHETIC_KEY:
+            raise ValueError("Offline pilot requires the synthetic credential.")
 
     def execute(self, request) -> ActionResult:
         session_id, turn_id, origin = request.hosted_turn
@@ -151,14 +193,14 @@ class SyntheticHostedPilot:
         attempt = hashlib.sha256(f"{session_id}:{turn_id}".encode()).hexdigest()
         payload = _pilot_payload(fixture, proposed_contract=self._proposed_contract)
         approved_payload = json.dumps(payload, sort_keys=True, allow_nan=False)
-        headers = _pilot_headers()
+        key = self._authorized_credential[0]
+        headers = _pilot_headers(key)
         expected = _pilot_facts(payload, headers)
 
         def current_credential_matches() -> bool:
             try:
                 return (
-                    self._authorized_credential[0] == SYNTHETIC_KEY
-                    and self._credentials.get_key_with_generation("openai") == self._authorized_credential
+                    self._credentials.get_key_with_generation("openai") == self._authorized_credential
                 )
             except (CredentialStorageUnavailable, OSError):
                 return False
@@ -167,7 +209,7 @@ class SyntheticHostedPilot:
             if (
                 facts != expected
                 or json.dumps(payload, sort_keys=True, allow_nan=False) != approved_payload
-                or headers != _pilot_headers()
+                or headers != _pilot_headers(key)
                 or not current_credential_matches()
             ):
                 return None

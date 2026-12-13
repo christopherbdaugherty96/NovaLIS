@@ -9,7 +9,6 @@ from src.governor.exceptions import DisclosureDeniedError
 from src.governor.network_mediator import (
     NetworkMediator,
     NetworkMediatorError,
-    OfflineNetworkMediator,
 )
 from src.settings.runtime_settings_store import runtime_settings_store
 from src.usage.provider_usage_store import PilotBudgetError, provider_usage_store
@@ -102,10 +101,10 @@ class OpenAIResponsesLane:
 
     @classmethod
     def request_synthetic_pilot(
-        cls, mediator: OfflineNetworkMediator, *, payload, headers, classifier, attempt_id, session_id,
+        cls, mediator: NetworkMediator, *, payload, headers, classifier, attempt_id, session_id,
     ):
-        if not isinstance(mediator, OfflineNetworkMediator):
-            raise TypeError("Synthetic hosted pilot requires an offline NetworkMediator.")
+        if not isinstance(mediator, NetworkMediator):
+            raise TypeError("Synthetic hosted pilot requires a NetworkMediator.")
         return mediator.request(
             cls.CAPABILITY_ID, "POST", cls.API_URL, headers=headers, json_payload=payload,
             timeout=30, disclosure_classifier=classifier, follow_redirects=False,
