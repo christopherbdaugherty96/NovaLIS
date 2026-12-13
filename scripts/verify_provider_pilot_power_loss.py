@@ -249,6 +249,7 @@ def validate_azure_target(args: argparse.Namespace) -> None:
 def run_case(args: argparse.Namespace, evidence_root: Path, stage: str, phase: str) -> dict:
     case = f"{stage}-{phase.replace(':', '-') }"
     guest_root = str(Path(args.guest_root) / case)
+    external = evidence_root / f"{case}.json"
     proc = subprocess.Popen(command(args, "worker", guest_root, stage, phase),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
@@ -267,6 +268,7 @@ def run_case(args: argparse.Namespace, evidence_root: Path, stage: str, phase: s
             item = json.loads(line)
             if "mock_send" in item:
                 receipts.append(item)
+                durable_external_record(external, {"mock_receipts": receipts, "state": "waiting_for_phase"})
                 threading.Thread(target=lambda: lines.put(proc.stdout.readline()), daemon=True).start()
                 continue
             marker = item
@@ -278,7 +280,6 @@ def run_case(args: argparse.Namespace, evidence_root: Path, stage: str, phase: s
         if marker != {"phase": phase, "stage": stage, "root": guest_root}:
             raise AssertionError(f"Unexpected interruption marker: {marker!r}")
         # This file is written and flushed outside the guest before the power cut.
-        external = evidence_root / f"{case}.json"
         durable_external_record(external, {"marker": marker, "mock_receipts": receipts,
                                            "cut_requested_at": time.time()})
         if args.mode == "local":
