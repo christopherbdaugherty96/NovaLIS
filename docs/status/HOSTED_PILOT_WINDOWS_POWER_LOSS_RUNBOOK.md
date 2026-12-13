@@ -49,7 +49,8 @@ process; it does not prove hypervisor-level durability.
    availability. Put the synthetic proof roots on that disk. Do not restore a
    snapshot between a stop and its recovery check.
 4. Before starting the VM proof, provision an independent, one-time Azure
-   Automation runbook in the *other* resource group. Give its managed identity
+   Automation runbook from `scripts/azure_provider_pilot_cleanup.ps1` in the
+   *other* resource group. Give its managed identity
    permission limited to deleting the disposable VM group. Schedule it for no
    later than eight hours after VM creation. Prove the runbook can delete a
    separate empty sacrificial resource group first, then verify its schedule,
