@@ -29,7 +29,7 @@ process; it does not prove hypervisor-level durability.
    pay-as-you-go without separate owner approval.
 2. Owner creates the account and selects an East US subscription. Record its
    subscription ID, remaining credit, quotas, tax treatment, and the portal
-   estimate for Windows `Standard_D4s_v5`, E6 LRS 64 GiB OS disk, one Standard
+   estimate for Windows `Standard_D4s_v5`, E10 LRS 128 GiB OS disk, one Standard
    static IPv4 address, network egress, and one Azure Automation runbook.
 3. Stop if the subscription cannot create the VM or if the eight-hour estimate
    plus cleanup resources exceeds the approved $10 ceiling. A budget alert is
@@ -40,11 +40,11 @@ process; it does not prove hypervisor-level durability.
 1. Install Azure CLI on the controller, authenticate interactively, and pin the
    exact subscription. Create two uniquely named resource groups: one for the
    disposable VM and one for the independent cleanup automation.
-2. In the VM group, provision Windows Server with `Standard_D4s_v5`, E6 LRS OS
+2. In the VM group, provision Windows Server with `Standard_D4s_v5`, E10 LRS OS
    disk, and one Standard static IPv4. Restrict the NSG to SSH TCP 22 from the
    controller's current public IP only. Enable Windows OpenSSH Server and
    key-based login. Do not expose RDP or Nova ports.
-3. Verify the guest's Python version, checked-out source commit, 64 GiB
+3. Verify the guest's Python version, checked-out source commit, 128 GiB
    persistent disk, Windows file-cache policy, and `MoveFileExW` write-through
    availability. Put the synthetic proof roots on that disk. Do not restore a
    snapshot between a stop and its recovery check.
@@ -90,8 +90,8 @@ resource cleanup.
 
 ## Cost and decision gate
 
-Eight-hour public East US estimate: Windows compute ~$3.01, E6 disk ~$0.05,
-static public IP ~$0.04, total ~$3.10 before incidental network/automation
+Eight-hour public East US estimate: Windows compute ~$3.01, E10 disk ~$0.11,
+static public IP ~$0.04, total ~$3.16 before incidental network/automation
 charges and tax. The later OpenAI synthetic pilot has a separate $0.61
 application ceiling; it is not part of the VM proof. Subscription-specific
 pricing, free credit, and a verified independent deletion schedule are required
