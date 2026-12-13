@@ -127,7 +127,8 @@ def test_trust_receipts_limit_param(client):
 
 def test_websocket_accepts_connection(client):
     with client.websocket_connect("/ws") as ws:
-        pass
+        assert ws.receive_json()["type"] == "chat"
+        assert ws.receive_json()["type"] == "chat_done"
 
 
 def test_websocket_shopify_intent_does_not_crash(client):

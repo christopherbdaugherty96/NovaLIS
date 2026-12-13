@@ -97,7 +97,8 @@ def test_root_returns_200(client):
 
 def test_websocket_accepts_connection(client):
     with client.websocket_connect("/ws") as ws:
-        pass  # clean disconnect is correct
+        assert ws.receive_json()["type"] == "chat"
+        assert ws.receive_json()["type"] == "chat_done"
 
 
 # ---------------------------------------------------------------------------
