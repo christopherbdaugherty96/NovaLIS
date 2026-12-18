@@ -39,7 +39,7 @@ The shortest first check is `system status`. It reports local runtime and model 
 
 ## Current Status
 
-Version 0.5 Alpha is a technical-user / early-adopter state, not a finished consumer release.
+Version 0.5 Alpha is a technical-user / early-adopter state, not a finished mainstream release.
 
 Windows is Nova's primary beta-support target. The Windows installer path exists, but
 clean-machine certification is still a later acceptance gate. macOS and Linux may be
@@ -47,6 +47,10 @@ used for source-based development only; they are not certified or supported beta
 platforms.
 
 The installer is not a generally distributed release artifact.
+
+## Future Directions
+
+The immediate priority is to finish local operational verification and address demonstrated failures. Provider access, stronger models, and distribution remain separately gated by owner decisions and security proof.
 
 ## Verification and current limits
 
