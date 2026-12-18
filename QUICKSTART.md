@@ -1,57 +1,41 @@
-# NovaLIS Quickstart
+# NovaLIS quickstart
 
-Get Nova running locally and reach a first success quickly.
+Nova is a Windows-focused alpha. This guide starts the local dashboard and exercises paths that do not need provider credentials. Use a disposable checkout and fictional data for a first run: some development state paths are still checkout-relative.
 
-## What You Need
-- Python 3.10+
-- Local checkout of the repo
-- Local model runtime configured for your environment
-- Windows is the primary target today
+## Requirements
 
-Some optional features require extra setup, credentials, or operating system support.
+- Windows and Python 3.10 or newer.
+- Enough free disk and memory for the backend. Local model inference has its own resource and model-identity checks.
+- A browser for the local dashboard. External providers are optional and remain gated.
 
-## Fast Path
-1. Install dependencies.
-2. Start Nova.
-3. Open the local dashboard.
-4. Try the first commands below.
+## Install and start
 
-## First Commands
-1. What works today?
-2. Explain what you can do
-3. Summarize today's news
-4. Draft an email to test@example.com
+In PowerShell:
 
-## Install
-```bash
+```powershell
 git clone https://github.com/christopherbdaugherty96/NovaLIS.git
 cd NovaLIS
-pip install -e .
-```
-
-## Start
-```bash
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -e .
 nova-start
 ```
 
-Open your browser to the local dashboard after startup.
+Open `http://127.0.0.1:8000/`. The server binds to loopback by default. On Windows, `start_nova.bat` is an optional launcher that waits for readiness and opens the dashboard. Stop the foreground server with Ctrl+C; `stop_nova.bat` is available for the Windows launcher.
 
-On Windows, you can also launch Nova like a local app:
+## First local checks
 
-```bat
-start_nova.bat
-```
+In Nova chat, try these explicit requests:
 
-This starts the backend, waits for readiness, then opens the dashboard in an app-style browser window when Edge or Chrome is available.
+1. `system status` — inspect runtime, capability, and model readiness. A locked or unavailable model should be reported as such.
+2. `calendar` — with no local `.ics` configured, Nova should say the calendar is not connected rather than inventing events. To see events, configure `NOVA_CALENDAR_ICS_PATH` to a fictional `.ics` file before startup.
+3. `memory save Demo Note: This is fictional portfolio test content.` followed by `memory list` — this writes local memory, so use only fictional text in a disposable checkout.
 
-To stop the local backend:
+Web search, live weather/news, hosted reasoning, Shopify, desktop effects, and email drafting have separate configuration, disclosure, or confirmation requirements. Their presence in the registry is not a first-run success guarantee.
 
-```bat
-stop_nova.bat
-```
+## If startup or a check fails
 
-## If Something Breaks
-- Confirm dependencies are installed
-- Confirm local model runtime is available
-- Review terminal logs
-- Check runtime truth docs for current status
+- Read the terminal error and try `system status` if the dashboard is available.
+- Check that the Python environment is active and dependencies installed successfully.
+- Treat a model lock or insufficient memory as an explicit readiness result; do not lower the preflight limits to force an inference run.
+- Keep provider credentials out of a first-run environment. Review [SECURITY.md](SECURITY.md) and [current runtime state](docs/current_runtime/CURRENT_RUNTIME_STATE.md) before configuring an external integration.

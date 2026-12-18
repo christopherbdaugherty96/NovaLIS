@@ -4,10 +4,11 @@ If you discover a security vulnerability in Nova, please report it privately via
 
 ## Known security and privacy limitations
 
-- **Data-Out is not fully enforced.** Turning off the DeepSeek / “Governed second opinion”
-  setting does not currently prevent general chat or capabilities 31, 48, and 54 from contacting
-  DeepSeek when a DeepSeek API key is configured. Remove or disable the key if outbound DeepSeek
-  access must be prevented.
+- **Provider-neutral Data-Out enforcement and release proof remain incomplete.** Current
+  DeepSeek reasoning paths check `external_reasoning_enabled` before provider use. The default
+  outbound mediator fails closed without reviewed disclosure policy and evidence wiring.
+  These path-specific guards do not establish whole-product Data-Out proof. Do not add provider
+  keys or personal data to an unreviewed test environment, or distribute a build on that basis.
 - **The Windows installer can package runtime data.** The installer copies the backend tree
   broadly, so files present under `nova_backend/src/data` — including saved provider API keys
   (`nova_state/connections/provider_keys.json`) — can be included in a built installer. Build
@@ -17,7 +18,8 @@ If you discover a security vulnerability in Nova, please report it privately via
   `nova_backend/src/data`. Use an isolated checkout and inspect it for generated runtime state
   after testing.
 
-These disclosures do not indicate that the affected behavior has been fixed or mitigated.
+These disclosures describe the current source and remaining release gates; they are not a
+whole-product security certification.
 
 Reporting
 - Preferred: GitHub Security Advisories (https://docs.github.com/en/code-security/security-advisories)

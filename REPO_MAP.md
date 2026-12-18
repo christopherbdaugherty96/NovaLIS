@@ -14,8 +14,9 @@ If you are new to the project, use this recommended reading order to learn the a
 6. `docs/reference/HUMAN_GUIDES/README.md` — plain-language explanation
    (historical/explanatory; aligned to the May 2026 stage frame)
 
-This is a reading order, not an authority ranking. For runtime-existence claims, generated
-runtime docs win; CANONICAL explains how to resolve conflicts.
+This is a reading order, not an authority ranking. Implementation determines behavior;
+generated runtime docs report only the properties their generators inspect. CANONICAL
+explains how to resolve conflicts.
 
 This sequence gives you:
 - the truth-reading rules first
@@ -25,11 +26,12 @@ This sequence gives you:
 
 ## Runtime Truth
 
-For runtime behavior, authority boundaries, and live system status, use:
+For generated runtime claims, use:
 
 `docs/current_runtime/CURRENT_RUNTIME_STATE.md`
 
-If any other file conflicts with live runtime behavior, `docs/current_runtime/CURRENT_RUNTIME_STATE.md` is authoritative.
+For implemented behavior, inspect the source and exact-revision proof. Generated state is
+authoritative only for the properties it mechanically checks.
 
 Helpful companion files:
 - `docs/current_runtime/RUNTIME_CAPABILITY_REFERENCE.md`
@@ -57,7 +59,7 @@ Nova's docs are intentionally separated by role:
   - design intent, planning, and future-phase thinking
 
 - Canonical governance:
-  - `docs/canonical/`
+  - `docs/CANONICAL/`
   - constitutional and governance source material
 
 ## Main Repository Surfaces
