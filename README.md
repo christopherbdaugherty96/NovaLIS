@@ -56,6 +56,25 @@ The B0 work directly observed parts of diagnostics, topic mapping, local calenda
 
 Read the [capability inventory](docs/capability_verification/CAPABILITY_INVENTORY.md), [certification status](docs/capability_verification/STATUS.md), and [current work status](docs/status/CURRENT_WORK_STATUS.md) with their dates and evidence scope in mind. [CANONICAL/00_INDEX.md](docs/CANONICAL/00_INDEX.md) explains how repository truth is reconciled.
 
+## Interface and demo
+
+- **Observed local UI (2026-12-17):** explicit fictional memory save and list, plus local diagnostics, through the live dashboard/WebSocket path. [Method and limits](docs/demo_proof/2026-12-17_local_ui/README.md) · [Activity and Receipts screenshot](docs/product/assets/nova-local-receipts-proof-2026-12-17.jpg)
+
+![Nova chat showing local diagnostics and a fictional memory save and list](docs/product/assets/nova-local-memory-proof-2026-12-17.jpg)
+
+- [Recorded historical demo flow (2026-04-28)](docs/demo_proof/2026-04-28_user_test/video/nova_user_test_demo_flow.webm)
+- [Historical UI proof index and screenshots](docs/demo_proof/2026-04-28_user_test/PROOF_INDEX.md)
+
+The April captures show an earlier alpha interface. The December local UI capture is a separate bounded proof session after B0; it does not change the frozen B0 classifications or certify any capability end to end.
+
+## Security and contributions
+
+External disclosure enforcement and clean Windows distribution proof remain open gates. Do not treat an API key or a connected account as permission to send data or act. See [SECURITY.md](SECURITY.md) before using provider credentials or building an installer.
+
+This project uses AI tools for development and review; changes are assessed against code, tests, and recorded proof. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution boundaries and the [AI workflow note](docs/WORKFLOW_AI_TOOLING.md).
+
+Licensed under the terms in [LICENSE](LICENSE).
+
 ## Current owner operating sequence — 2026-10-27
 
 This recorded implementation sequence remains gated. The December B0 work is a bounded verification step; it does not authorize any implementation lane.
@@ -108,22 +127,3 @@ THEN: 2026-11-13 review
 ## Historical owner operating sequence — 2026-10-08
 
 The earlier [roadmap provenance](docs/CANONICAL/00_INDEX.md) listed `NEXT: egress inventory`. It is historical and does not order current work.
-
-## Interface and demo
-
-- **Observed local UI (2026-12-17):** explicit fictional memory save and list, plus local diagnostics, through the live dashboard/WebSocket path. [Method and limits](docs/demo_proof/2026-12-17_local_ui/README.md) · [Activity and Receipts screenshot](docs/product/assets/nova-local-receipts-proof-2026-12-17.jpg)
-
-![Nova chat showing local diagnostics and a fictional memory save and list](docs/product/assets/nova-local-memory-proof-2026-12-17.jpg)
-
-- [Recorded historical demo flow (2026-04-28)](docs/demo_proof/2026-04-28_user_test/video/nova_user_test_demo_flow.webm)
-- [Historical UI proof index and screenshots](docs/demo_proof/2026-04-28_user_test/PROOF_INDEX.md)
-
-The April captures show an earlier alpha interface. The December local UI capture is a separate bounded proof session after B0; it does not change the frozen B0 classifications or certify any capability end to end.
-
-## Security and contributions
-
-External disclosure enforcement and clean Windows distribution proof remain open gates. Do not treat an API key or a connected account as permission to send data or act. See [SECURITY.md](SECURITY.md) before using provider credentials or building an installer.
-
-This project uses AI tools for development and review; changes are assessed against code, tests, and recorded proof. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution boundaries and the [AI workflow note](docs/WORKFLOW_AI_TOOLING.md).
-
-Licensed under the terms in [LICENSE](LICENSE).
