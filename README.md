@@ -1,5 +1,7 @@
 # NovaLIS
 
+**Version 0.5 Alpha — Current State**
+
 **A local-first AI assistant with governed execution.** Nova separates reasoning from permission: it can help interpret information and propose actions, while device, state, and network actions pass through explicit capability and authority checks. The project focuses on making those boundaries visible to the person using it.
 
 **Stack:** Python, FastAPI, WebSockets, a JavaScript dashboard, and local model integration. **Primary platform:** Windows. **Stage:** v0.5 alpha.
@@ -35,7 +37,16 @@ Use a disposable checkout for development and avoid adding provider credentials 
 
 The shortest first check is `system status`. It reports local runtime and model readiness even when inference is locked. A fictional local `.ics` calendar and explicit memory commands can exercise other local paths without activating an external provider.
 
-Windows is the primary target. macOS and Linux are source-development environments; they are not certified beta platforms. The installer is not a generally distributed release artifact.
+## Current Status
+
+Version 0.5 Alpha is a technical-user / early-adopter state, not a finished consumer release.
+
+Windows is Nova's primary beta-support target. The Windows installer path exists, but
+clean-machine certification is still a later acceptance gate. macOS and Linux may be
+used for source-based development only; they are not certified or supported beta
+platforms.
+
+The installer is not a generally distributed release artifact.
 
 ## Verification and current limits
 
