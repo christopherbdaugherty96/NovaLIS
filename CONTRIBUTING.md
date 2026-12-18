@@ -4,18 +4,17 @@ This repository is governance-constrained.
 
 ## Runtime Behavior Authority
 
-For all runtime behavior, capability status, and execution authority truth, use:
-
-`docs/current_runtime/CURRENT_RUNTIME_STATE.md`
-
-Do not restate runtime capability truth in other docs.
+For runtime existence and enabled-state claims, use the implementation and generated
+[current runtime state](docs/current_runtime/CURRENT_RUNTIME_STATE.md). Live reliability claims
+also require observed evidence for the exact revision and environment.
 
 ## Canonical Governance Authority
 
-Constitutional and governance constraints are defined by:
+The repository's truth and governance boundaries are indexed in:
 
-- `docs/canonical/NOVA COMPLETE CONSTITUTIONAL BLUEPRINT v1.9.txt`
-- `docs/current_runtime/CURRENT_RUNTIME_STATE.md`
+- [Canonical truth index](docs/CANONICAL/00_INDEX.md)
+- [Governance truth](docs/CANONICAL/03_GOVERNANCE_TRUTH.md)
+- [Current runtime state](docs/current_runtime/CURRENT_RUNTIME_STATE.md)
 
 ## Allowed Contributions
 
@@ -40,4 +39,6 @@ Every change should declare:
 - impacted runtime surfaces
 - required test updates
 
-If there is a conflict between docs, `docs/current_runtime/CURRENT_RUNTIME_STATE.md` wins for runtime truth.
+If documents conflict, resolve the claim by its evidence type using the
+[canonical truth index](docs/CANONICAL/00_INDEX.md). Runtime code determines implemented behavior;
+generated runtime state reports only the properties it mechanically inspects.

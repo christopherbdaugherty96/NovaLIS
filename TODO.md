@@ -1,6 +1,10 @@
 # Nova TODO
 Updated: 2026-04-28
 
+> Historical snapshot. This file is not the active backlog. See the
+> [Daily Command Center](docs/status/DAILY_COMMAND_CENTER.md) and
+> [current priority](.agent_context/current_priority.md) for current ordering.
+
 ## Active Priority
 Improve the core assistant experience:
 - clearer understanding of requests

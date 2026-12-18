@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Shortened the repository front door and made the first-run path local-first.
+- Clarified verification limits and linked current governance and security records.
+- Corrected contributor and repository-map navigation.
+
+For dated implementation and proof history, see [Current Work Status](docs/status/CURRENT_WORK_STATUS.md).
+
 ## 2026-04-28
 - Reworked README for clearer product identity and navigation
 - Added badges, version signals, and next milestone to README

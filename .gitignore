@@ -9,6 +9,9 @@ memory/*.jsonl
 # Goal state (personal, not repo state)
 nova_backend/data/goals.json
 
+# New story-tracker runtime state. Older tracked snapshots need separate review.
+nova_workspace/story_tracker/*.json
+
 # Models
 models/
 nova_backend/models/
