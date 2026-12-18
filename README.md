@@ -56,12 +56,69 @@ The B0 work directly observed parts of diagnostics, topic mapping, local calenda
 
 Read the [capability inventory](docs/capability_verification/CAPABILITY_INVENTORY.md), [certification status](docs/capability_verification/STATUS.md), and [current work status](docs/status/CURRENT_WORK_STATUS.md) with their dates and evidence scope in mind. [CANONICAL/00_INDEX.md](docs/CANONICAL/00_INDEX.md) explains how repository truth is reconciled.
 
+## Current owner operating sequence — 2026-10-27
+
+This recorded implementation sequence remains gated. The December B0 work is a bounded verification step; it does not authorize any implementation lane.
+
+```text
+OWNER_OPERATING_SEQUENCE_2026_10_27: ACTIVE
+COMPLETE: D1
+COMPLETE: F9b
+COMPLETE: SEQ1
+COMPLETE: T1
+COMPLETE: SEQ2
+NEXT: provider-neutral Data-Out
+THEN: approved stronger-model access
+THEN: Morning Brief + Topic/Story Watch
+THEN: SF + NL1
+THEN: owner-use acceptance
+THEN: REL1 + installer + clean Windows proof + outside users
+```
+
+REQUIRED BEFORE DISTRIBUTION BEYOND THE TRIAL: provider-neutral Data-Out enforcement + zero-attempt denial proof (T1 covers trial isolation only).
+
+T1 MERGED: PR #475; main `9b04979944e82bcabaa1c4baf242b6275b138ba1`.
+Each downstream implementation lane requires separate owner authorization.
+Shopify, Auralis Digital, and persistent business assistance remain deferred goals.
+
+Google/provider expansion remains paused. Operational Continuity implementation remains paused.
+New capabilities remain paused. Voice expansion remains paused. Broader UI work remains paused.
+Guard expansion remains paused. Recovery wiring remains paused. Other feature expansion remains paused.
+This sequence grants no new capability or authority.
+
+## Historical owner operating sequence — 2026-10-23
+
+The prior sequence is retained for provenance. It is superseded and grants no current authorization.
+
+```text
+OWNER_OPERATING_SEQUENCE_2026_10_23: HISTORICAL
+COMPLETE: D1
+COMPLETE: F9b
+COMPLETE: SEQ1
+NEXT: T1
+THEN: SF
+THEN: NL1
+THEN: model/laptop testing
+THEN: REL1
+THEN: installer
+THEN: rehearsal
+THEN: 2026-11-13 review
+```
+
+## Historical owner operating sequence — 2026-10-08
+
+The earlier [roadmap provenance](docs/CANONICAL/00_INDEX.md) listed `NEXT: egress inventory`. It is historical and does not order current work.
+
 ## Interface and demo
+
+- **Observed local UI (2026-12-17):** explicit fictional memory save and list, plus local diagnostics, through the live dashboard/WebSocket path. [Method and limits](docs/demo_proof/2026-12-17_local_ui/README.md) · [Activity and Receipts screenshot](docs/product/assets/nova-local-receipts-proof-2026-12-17.jpg)
+
+![Nova chat showing local diagnostics and a fictional memory save and list](docs/product/assets/nova-local-memory-proof-2026-12-17.jpg)
 
 - [Recorded historical demo flow (2026-04-28)](docs/demo_proof/2026-04-28_user_test/video/nova_user_test_demo_flow.webm)
 - [Historical UI proof index and screenshots](docs/demo_proof/2026-04-28_user_test/PROOF_INDEX.md)
 
-These captures show an earlier alpha interface. They do not prove operation on the current revision. A fresh, synthetic-data desktop walkthrough is planned as part of operational verification.
+The April captures show an earlier alpha interface. The December local UI capture is a separate bounded proof session after B0; it does not change the frozen B0 classifications or certify any capability end to end.
 
 ## Security and contributions
 
