@@ -1,9 +1,13 @@
 # NovaLIS Visual Proof
 
-These screenshots show real Nova UI surfaces from a running local instance.
-They help explain what exists today without overstating unfinished areas.
+These are historical alpha UI captures. They show earlier presentation surfaces, not
+current end-to-end operational certification. A separate
+[December 2026 local UI proof](../demo_proof/2026-12-17_local_ui/README.md)
+shows bounded diagnostics, fictional memory, and governed receipts; the
+[frozen B0 baseline](../capability_verification/baselines/B0-2026-12-17/README.md)
+remains the current controlled capability-status record.
 
-For exact live runtime truth, use `../current_runtime/CURRENT_RUNTIME_STATE.md`.
+For exact registered runtime surfaces, use [Current Runtime State](../current_runtime/CURRENT_RUNTIME_STATE.md).
 
 ---
 
@@ -11,7 +15,7 @@ For exact live runtime truth, use `../current_runtime/CURRENT_RUNTIME_STATE.md`.
 
 ![Nova dashboard home](assets/dashboard-home.png)
 
-The main dashboard is designed to make Nova feel usable and visible: current status, quick actions, continuity, and system surfaces in one place.
+This earlier dashboard view shows status, quick actions, continuity, and system surfaces in one place.
 
 ---
 
@@ -19,7 +23,7 @@ The main dashboard is designed to make Nova feel usable and visible: current sta
 
 ![Nova trust and governance surface](assets/trust-governance.png)
 
-Nova is built around visible control. The trust surface helps users inspect actions, state, and boundaries instead of relying on hidden automation.
+The earlier Trust view shows how Nova presents actions, state, and authority boundaries.
 
 ---
 
@@ -27,9 +31,9 @@ Nova is built around visible control. The trust surface helps users inspect acti
 
 ![Nova structured report output](assets/report-output.png)
 
-Nova can present research and summaries in structured formats that are easier to review, act on, and understand.
+This earlier capture shows a structured report presentation.
 
 ---
 
 ## Honest Note
-UI surfaces continue to evolve. These screenshots represent real functionality, not a final polished release.
+UI surfaces continue to evolve. Use the dated proof and verification records above when evaluating current behavior.

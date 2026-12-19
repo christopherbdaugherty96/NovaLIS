@@ -12,6 +12,11 @@ Nova is currently an alpha build for technical users and early adopters. It is n
 consumer product. For current work state and authority boundaries, see the
 [Daily Command Center](docs/status/DAILY_COMMAND_CENTER.md).
 
+**First visit:** read the [project overview](README.md), follow the [local Quickstart](QUICKSTART.md),
+then check the [frozen 2026-12-17 B0 baseline](docs/capability_verification/baselines/B0-2026-12-17/README.md).
+B0 recorded **0/27 fully operationally verified** on its exact revision. The dated owner
+sequences below are governance records; [jump to the Fast Path](#the-fast-path) for setup.
+
 ## Current owner operating sequence — 2026-10-27
 
 ```text
@@ -154,10 +159,11 @@ granted no new capability or authority.
 Before the fast path below, use this recommended reading order:
 
 1. [Canonical Truth Index](docs/CANONICAL/00_INDEX.md) — how to read repo truth
-2. [Daily Command Center](docs/status/DAILY_COMMAND_CENTER.md) — where the project is right now
-3. [Capability Inventory](docs/capability_verification/CAPABILITY_INVENTORY.md) — what verifiably works
-4. [Product Definition](docs/product/PRODUCT_DEFINITION.md) — identity, mission, phases
-5. [Current Runtime State](docs/current_runtime/CURRENT_RUNTIME_STATE.md) — generated runtime truth
+2. [Daily Command Center](docs/status/DAILY_COMMAND_CENTER.md) — dated work-status record
+3. [Frozen B0 baseline](docs/capability_verification/baselines/B0-2026-12-17/README.md) — exact-revision operational evidence
+4. [Capability Inventory](docs/capability_verification/CAPABILITY_INVENTORY.md) — earlier dated verification record
+5. [Product Definition](docs/product/PRODUCT_DEFINITION.md) — identity, mission, phases
+6. [Current Runtime State](docs/current_runtime/CURRENT_RUNTIME_STATE.md) — generated runtime truth
 
 If any doc below conflicts with these, resolve by CANONICAL truth rules; for runtime-existence
 claims, generated runtime docs win.
@@ -170,7 +176,7 @@ claims, generated runtime docs win.
 2. Follow [Quickstart](QUICKSTART.md).
 3. Run Nova locally.
 4. Try the commands in [First 5 Minutes](docs/product/FIRST_5_MINUTES.md).
-5. Check [What Works Today](docs/product/WHAT_WORKS_TODAY.md).
+5. Check the [frozen B0 baseline](docs/capability_verification/baselines/B0-2026-12-17/README.md), then read the [historical readiness snapshot](docs/product/WHAT_WORKS_TODAY.md) with its date.
 6. Read the [Conversation and Memory Model](docs/product/CONVERSATION_AND_MEMORY_MODEL.md).
 7. Check [Known Limitations](docs/product/KNOWN_LIMITATIONS.md).
 
@@ -209,22 +215,16 @@ Nova now has Action Receipts and a Trust Receipt API for inspecting governed-act
 
 ## Best First Commands
 
-Try these after startup:
+Try these supported explicit commands with a disposable local runtime:
 
-1. `What works today?`
-2. `Explain what Nova can do.`
-3. `What capabilities are active?`
-4. `Summarize today's news.`
-5. `Draft an email to test@example.com about tomorrow.`
-6. `remember: My preferred tone is concise.`
-7. `review memories`
-8. `Plan my week`
+1. `system status`
+2. `calendar` (after configuring a fictional local `.ics` file)
+3. `memory save Portfolio Demo: The fictional test team prefers blue notebooks.`
+4. `memory list`
 
-Notes:
-- Memory commands are explicit and receipted.
-- Plan My Week produces a proposal and records approval decisions.
-- Neither memory nor planning executes real-world actions.
-- Email draft opens a local mail client; Nova does not send email.
+These are first-run checks, not full capability certification. Memory writes persist in the
+configured runtime state and still pass through Nova's governed path. Provider-backed and
+desktop-effect examples are in [Use Cases](USE_CASES.md) with their setup and authority gates.
 
 ---
 
@@ -236,11 +236,12 @@ For a first-time visitor:
 2. [Quickstart](QUICKSTART.md)
 3. [First 5 Minutes](docs/product/FIRST_5_MINUTES.md)
 4. [Try These Commands](docs/product/TRY_THESE_COMMANDS.md)
-5. [What Works Today](docs/product/WHAT_WORKS_TODAY.md)
-6. [Conversation and Memory Model](docs/product/CONVERSATION_AND_MEMORY_MODEL.md)
-7. [Capability Signoff Matrix](docs/product/CAPABILITY_SIGNOFF_MATRIX.md)
-8. [Known Limitations](docs/product/KNOWN_LIMITATIONS.md)
-9. [Documentation Index](docs/INDEX.md)
+5. [Frozen B0 baseline](docs/capability_verification/baselines/B0-2026-12-17/README.md)
+6. [Historical readiness snapshot](docs/product/WHAT_WORKS_TODAY.md)
+7. [Conversation and Memory Model](docs/product/CONVERSATION_AND_MEMORY_MODEL.md)
+8. [Capability Signoff Matrix](docs/product/CAPABILITY_SIGNOFF_MATRIX.md)
+9. [Known Limitations](docs/product/KNOWN_LIMITATIONS.md)
+10. [Documentation Index](docs/INDEX.md)
 
 For implementation detail:
 
@@ -250,9 +251,12 @@ For implementation detail:
 
 ---
 
-## Current Grounded Truth
+## Earlier Grounded Truth Snapshot
 
-Nova has a real governed runtime and verified awareness surfaces:
+The following records earlier live-use and implementation evidence. It is not the current
+end-to-end operational acceptance result; use the [B0 baseline](docs/capability_verification/baselines/B0-2026-12-17/README.md) for that scope.
+
+Earlier sessions observed a governed runtime and awareness surfaces:
 
 - conversational interaction and frontend/backend WebSocket communication
 - governed information retrieval, weather, news, calendar, arithmetic, and morning awareness

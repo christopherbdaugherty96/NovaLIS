@@ -2,6 +2,11 @@
 
 This folder is the documentation home for NovaLIS.
 
+For the latest controlled exact-revision operational measurement, start with the
+[frozen 2026-12-17 B0 baseline](capability_verification/baselines/B0-2026-12-17/README.md).
+It records 0/27 capabilities fully verified; historical live proof and generated
+runtime registration answer different questions.
+
 Start with [docs/INDEX.md](INDEX.md). It routes readers by goal:
 
 - product overview and first use
@@ -39,7 +44,7 @@ Nova also supports an Obsidian overlay at the repository root.
 
 Use:
 
-- `C:\Nova-Project` as the Obsidian vault root
+- the repository root (wherever you cloned NovaLIS) as the Obsidian vault root
 - `_MOCs/` as the generated entry point
 - `scripts/generate_runtime_docs.py` to refresh runtime docs and the overlay together
 

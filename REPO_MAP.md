@@ -7,11 +7,12 @@ Purpose: clear navigation map for engineers, reviewers, and future collaborators
 If you are new to the project, use this recommended reading order to learn the authority model:
 
 1. `docs/CANONICAL/00_INDEX.md` — how to read repo truth (defines the authority model)
-2. `docs/status/DAILY_COMMAND_CENTER.md` — where the project is right now
-3. `docs/capability_verification/CAPABILITY_INVENTORY.md` — what verifiably works
-4. `docs/product/PRODUCT_DEFINITION.md` — identity, mission, phases
-5. `docs/current_runtime/CURRENT_RUNTIME_STATE.md` — generated runtime truth
-6. `docs/reference/HUMAN_GUIDES/README.md` — plain-language explanation
+2. `docs/capability_verification/baselines/B0-2026-12-17/README.md` — frozen exact-revision operational baseline
+3. `docs/status/DAILY_COMMAND_CENTER.md` — dated work-status record
+4. `docs/capability_verification/CAPABILITY_INVENTORY.md` — earlier verification record; check its date and B0 scope
+5. `docs/product/PRODUCT_DEFINITION.md` — identity, mission, phases
+6. `docs/current_runtime/CURRENT_RUNTIME_STATE.md` — generated runtime truth
+7. `docs/reference/HUMAN_GUIDES/README.md` — plain-language explanation
    (historical/explanatory; aligned to the May 2026 stage frame)
 
 This is a reading order, not an authority ranking. Implementation determines behavior;
@@ -74,12 +75,27 @@ Nova's docs are intentionally separated by role:
   - runtime-served frontend assets
 
 - `Nova-Frontend-Dashboard/`
-  - historical mirror copy of the frontend
+  - tracked mirror of the frontend, checked by repository tooling and CI
   - useful for comparison, but `nova_backend/static/` is the runtime-served canonical frontend
   - if `scripts/check_frontend_mirror_sync.py` reports drift, trust `nova_backend/static/`
 
 - `docs/`
   - runtime truth, proofs, design docs, human guides, and governance material
+
+- `NovaLIS-Governance/`
+  - locked governance records referenced by CI; preserve these paths
+
+- `_MOCs/`
+  - generated Obsidian navigation overlay; refresh through the existing generator
+
+- `future/` and `4-15-26 NEW ROADMAP/`
+  - historical planning collections, retained for provenance; their README files point to current truth
+
+- `pull_requests/`
+  - historical PR notes retained because automation records reference their paths
+
+- `verification/`
+  - historical verification notes; use the dated B0 matrix for current operational status
 
 - `automations/`
   - tracked Codex automation definitions and memory snapshots that should stay reviewable in GitHub

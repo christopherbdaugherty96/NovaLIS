@@ -1,12 +1,14 @@
 # NovaLIS
 
+[![Automated checks](https://github.com/christopherbdaugherty96/NovaLIS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/christopherbdaugherty96/NovaLIS/actions/workflows/ci.yml)
+
 **Version 0.5 Alpha — Current State**
 
 **A local-first AI assistant with governed execution.** Nova separates reasoning from permission: it can help interpret information and propose actions, while device, state, and network actions pass through explicit capability and authority checks. The project focuses on making those boundaries visible to the person using it.
 
 **Stack:** Python, FastAPI, WebSockets, a JavaScript dashboard, and local model integration. **Primary platform:** Windows. **Stage:** v0.5 alpha.
 
-[Quickstart](QUICKSTART.md) · [Architecture](#how-it-works) · [Verification](#verification-and-current-limits) · [Security](SECURITY.md) · [License](LICENSE)
+[Quickstart](QUICKSTART.md) · [Architecture](#how-it-works) · [Verification](#verification-and-current-limits) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 
 ## What I built
 

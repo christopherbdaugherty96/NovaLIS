@@ -9,6 +9,10 @@ true today use the generated
 [`../current_runtime/CURRENT_RUNTIME_STATE.md`](../current_runtime/CURRENT_RUNTIME_STATE.md) and
 [`../CANONICAL/00_INDEX.md`](../CANONICAL/00_INDEX.md).
 
+The October 2026 [D1 verification](qa_audit_2026-10-16/d1/D1_VERIFICATION_REPORT_2026-10-21.md)
+and [Gate 0 report](qa_audit_2026-10-16/d1_gate0/GATE_0_REPORT_2026-10-21.md) are preserved
+here as dated QA evidence after relocation from the repository root.
+
 ## How to read
 
 Titles carry the date — trust the newest for a given subject. Rough currency:
