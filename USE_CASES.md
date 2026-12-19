@@ -2,6 +2,11 @@
 
 Nova is strongest when you want useful AI help without losing control of real actions.
 
+These examples describe intended, supported requests. Availability depends on local setup,
+Governor authorization, model readiness, and Data-Out restrictions. The
+[frozen B0 matrix](docs/capability_verification/baselines/B0-2026-12-17/README.md)
+is the current controlled operational baseline; it does not certify all examples below.
+
 ---
 
 ## 1. Daily Brief
@@ -9,7 +14,7 @@ Ask:
 ```text
 daily brief
 ```
-Get a useful summary of news, signals, and what matters today.
+When news sources and the required local paths are ready, Nova can assemble a brief.
 
 ---
 
@@ -18,7 +23,7 @@ Ask:
 ```text
 research local AI tools for small businesses
 ```
-Get structured findings, summaries, and follow-up paths.
+Approved source access is required for live research; local fixtures can exercise report structure.
 
 ---
 
@@ -30,7 +35,7 @@ mute
 pause
 system status
 ```
-Use Nova for explicit local tasks with visible boundaries.
+These requests need a supported device and observable, authorized local effects.
 
 ---
 
@@ -39,7 +44,7 @@ Ask:
 ```text
 draft an email to alex@example.com about the deployment schedule
 ```
-Nova helps write the email. You stay responsible for sending it.
+With the required confirmation and mail client, Nova can open a draft for your review. You send it yourself.
 
 ---
 
@@ -49,7 +54,7 @@ Ask:
 take a screenshot
 explain this screen
 ```
-Use Nova to explain visible content after an explicit capture.
+Screen capture requires an explicit request and a safe screen to capture; explanation depends on the available local analysis path.
 
 ---
 

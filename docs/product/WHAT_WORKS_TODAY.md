@@ -1,11 +1,14 @@
-# What Works Today
+# Historical Readiness Snapshot — July 2026
 
 Last reviewed: 2026-07-09 (capability lock rows synced to `python scripts/certify_capability.py status`)
 
-This page separates Nova's current surfaces by readiness level.
+**Historical status:** this page preserves the July readiness assessment. The later
+[controlled B0 baseline](../capability_verification/baselines/B0-2026-12-17/README.md)
+recorded **0/27 fully operationally verified** on its exact revision. The labels below describe
+evidence available at the time; they are not current end-to-end certification.
 
 Use generated runtime docs for exact active capability truth.
-Use this page for user-facing readiness expectations.
+Use B0 for the latest controlled operational status.
 
 Latest proof packages:
 - [Daily operating baseline proof](../demo_proof/daily_operating_baseline/DAILY_BRIEF_PROOF.md)
@@ -18,7 +21,7 @@ Latest proof packages:
 
 ---
 
-## Proven / Core Paths
+## Previously Observed Core Paths
 
 | Area | Status | Notes |
 |---|---|---|
@@ -85,12 +88,11 @@ Latest proof packages:
 
 ---
 
-## What This Means
+## What This Meant in July
 
-Nova already has meaningful working surfaces and a stronger governed reasoning/workflow substrate.
+The July assessment recorded meaningful working surfaces and a governed reasoning/workflow substrate.
 
-The current focus is no longer raw feature count.
-The focus is:
+The focus recorded then was:
 - clarity
 - visible trust
 - onboarding quality

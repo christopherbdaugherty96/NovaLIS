@@ -13,8 +13,9 @@ roadmap / archive — start at [CANONICAL/00_INDEX.md](CANONICAL/00_INDEX.md).
 Current truth first (recommended reading order):
 
 - [Canonical Truth Index](CANONICAL/00_INDEX.md) — how to read repo truth
-- [Daily Command Center](status/DAILY_COMMAND_CENTER.md) — where the project is right now
-- [Capability Inventory](capability_verification/CAPABILITY_INVENTORY.md) — what verifiably works
+- [Frozen B0 operational baseline](capability_verification/baselines/B0-2026-12-17/README.md) — exact-revision evidence and 27-capability status matrix
+- [Daily Command Center](status/DAILY_COMMAND_CENTER.md) — dated work-status record
+- [Capability Inventory](capability_verification/CAPABILITY_INVENTORY.md) — earlier verification record; read with its date and B0 scope
 - [Product Definition](product/PRODUCT_DEFINITION.md) — identity, mission, phases
 - [Current runtime state](current_runtime/CURRENT_RUNTIME_STATE.md) — generated runtime truth
 
@@ -25,7 +26,7 @@ Then onboarding and reference:
 - [README](../README.md)
 - [Quickstart](../QUICKSTART.md)
 - [First 5 Minutes](product/FIRST_5_MINUTES.md)
-- [What Works Today](product/WHAT_WORKS_TODAY.md)
+- [Historical readiness snapshot](product/WHAT_WORKS_TODAY.md) (reviewed July 2026)
 - [Nova Operating Model](product/NOVA_OPERATING_MODEL.md)
 - [Governed Workflow Workspace Architecture](product/GOVERNED_WORKFLOW_WORKSPACE_ARCHITECTURE.md)
 - [Conversation and Memory Model](product/CONVERSATION_AND_MEMORY_MODEL.md)
