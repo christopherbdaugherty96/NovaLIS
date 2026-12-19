@@ -1,4 +1,4 @@
-# Compatibility shim for existing workflow paths.
+# Compatibility shim for existing workflow paths and dependency graph discovery.
 # Canonical runtime dependencies live in `pyproject.toml`; the included file is
 # a mechanically checked compatibility projection.
 -r ../requirements.txt
