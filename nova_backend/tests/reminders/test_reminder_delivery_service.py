@@ -4,6 +4,7 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from src.tasks.notification_delivery import (
@@ -82,13 +83,14 @@ def _make_due(store: NotificationScheduleStore, now: datetime, *, minutes_late: 
     return item
 
 
-def _service(store, notifier, ledger=None):
+def _service(store, notifier, ledger=None, *, resume_probe=None):
     return ReminderDeliveryService(
         store=store,
         notifier=notifier,
         governor=_Governor(),
         ledger_logger=(ledger or (lambda *_: None)),
         tick_seconds=30,
+        resume_probe=resume_probe,
     )
 
 
@@ -256,19 +258,57 @@ def test_cancel_after_claim_but_before_notify_is_revalidated(tmp_path):
     assert notifier.requests == []
 
 
-def test_delivery_worker_scans_every_due_reminder_not_widget_slice(tmp_path):
+def test_delivery_worker_scans_every_due_reminder_not_widget_slice(tmp_path, monkeypatch):
     now = datetime(2026, 10, 21, 15, 0, tzinfo=timezone.utc)
     store = NotificationScheduleStore(tmp_path / "schedules.json")
     store.update_policy(max_deliveries_per_hour=12)
-    items = [_make_due(store, now) for _ in range(7)]
+    with monkeypatch.context() as forced_ids:
+        forced_ids.setattr("src.tasks.notification_schedule_store._utc_now", lambda: now)
+        forced_ids.setattr("src.tasks.notification_schedule_store.uuid4", lambda: UUID(int=0))
+        items = [
+            store.create_schedule(
+                kind="reminder",
+                title=f"Reminder {index}",
+                body=f"Reminder {index}",
+                recurrence="once",
+                next_run_at=now - timedelta(minutes=1),
+            )
+            for index in range(7)
+        ]
+    for item in items:
+        store.grant_delivery_authority(
+            item["id"], channel="windows_toast", receipt_logger=lambda *_: None
+        )
     notifier = _Notifier()
+    events = []
+    presence = _ResumeProbe(
+        [
+            {"resume_detected": False, "user_present": True, "display": "on", "session": "unlocked"},
+            {"resume_detected": False, "user_present": True, "display": "on", "session": "unlocked"},
+        ]
+    )
 
-    outcome = _service(store, notifier).run_tick(now=now)
+    outcome = _service(
+        NotificationScheduleStore(store.path),
+        notifier,
+        ledger=lambda name, data: events.append((name, data)),
+        resume_probe=presence,
+    ).run_tick(now=now)
 
     assert outcome.delivered == 7
-    assert {request.schedule_id for request in notifier.requests} == {
-        item["id"] for item in items
-    }
+    assert outcome.suppressed == 0
+    ids = {item["id"] for item in items}
+    assert len(ids) == 7
+    assert {request.schedule_id for request in notifier.requests} == ids
+    for event_type in ("NOTIFICATION_DELIVERY_ATTEMPTED", "NOTIFICATION_DELIVERY_COMPLETED"):
+        event_ids = [data["schedule_id"] for name, data in events if name == event_type]
+        assert len(event_ids) == 7
+        assert set(event_ids) == ids
+    repeated = _service(
+        NotificationScheduleStore(store.path), notifier, resume_probe=presence
+    ).run_tick(now=now + timedelta(seconds=30), startup=True)
+    assert repeated.delivered == 0
+    assert len(notifier.requests) == 7
 
 
 def test_policy_changed_after_claim_is_rechecked_before_notify(tmp_path, monkeypatch):
