@@ -1,8 +1,71 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import UUID
 
 from src.tasks.notification_schedule_store import NotificationScheduleStore
+
+
+def test_schedule_ids_remain_unique_across_rapid_creates_and_restart(tmp_path, monkeypatch):
+    path = tmp_path / "schedules.json"
+    fixed_now = datetime(2026, 10, 21, 15, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("src.tasks.notification_schedule_store._utc_now", lambda: fixed_now)
+    monkeypatch.setattr("src.tasks.notification_schedule_store.uuid4", lambda: UUID(int=0))
+    stores = [NotificationScheduleStore(path) for _ in range(4)]
+
+    def create(index: int):
+        return stores[index % len(stores)].create_schedule(
+            kind="reminder",
+            title=f"Reminder {index}",
+            body=f"Reminder {index}",
+            recurrence="once",
+            next_run_at=fixed_now + timedelta(minutes=5),
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        created = list(pool.map(create, range(20)))
+
+    ids = {item["id"] for item in created}
+    assert len(ids) == 20
+    assert all(item_id.startswith("SCH-20261021-150000-") for item_id in ids)
+    assert all(len(item_id.rsplit("-", 1)[-1]) == 32 for item_id in ids)
+    restarted = NotificationScheduleStore(path)
+    saved = restarted.list_schedules(include_inactive=True, limit=100)
+    assert len(saved) == 20
+    assert {item["id"] for item in saved} == ids
+    assert {item["title"] for item in saved} == {f"Reminder {index}" for index in range(20)}
+
+
+def test_existing_short_schedule_id_remains_addressable(tmp_path):
+    path = tmp_path / "schedules.json"
+    store = NotificationScheduleStore(path)
+    store.create_schedule(
+        kind="reminder",
+        title="Existing reminder",
+        body="Existing reminder",
+        recurrence="once",
+        next_run_at=datetime(2026, 10, 21, 15, 0, tzinfo=timezone.utc),
+    )
+    legacy_id = "SCH-20261021-150000-ABCD"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["schedules"][0]["id"] = legacy_id
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+    newer = store.create_schedule(
+        kind="reminder",
+        title="New reminder",
+        body="New reminder",
+        recurrence="once",
+        next_run_at=datetime(2026, 10, 21, 16, 0, tzinfo=timezone.utc),
+    )
+
+    restarted = NotificationScheduleStore(path)
+    assert restarted.get_schedule(legacy_id)["title"] == "Existing reminder"
+    assert restarted.get_schedule(newer["id"])["title"] == "New reminder"
+    assert len(restarted.list_schedules(include_inactive=True)) == 2
+    assert restarted.cancel_schedule(legacy_id)["active"] is False
+    assert restarted.get_schedule(newer["id"])["active"] is True
 
 
 def test_delivered_legacy_reminder_is_completed_without_rewriting_history(tmp_path):

@@ -108,7 +108,7 @@ class NotificationScheduleStore:
 
         now = _utc_now()
         item = {
-            "id": self._new_id(),
+            "id": "",
             "kind": normalized_kind,
             "title": title_text[:140],
             "body": body_text[:400],
@@ -135,6 +135,7 @@ class NotificationScheduleStore:
         with self._lock:
             state = self._read_state()
             schedules = list(state.get("schedules") or [])
+            item["id"] = self._new_id(state)
             schedules.append(item)
             state["schedules"] = schedules
             self._write_state(state)
@@ -953,9 +954,17 @@ class NotificationScheduleStore:
             "due": due,
         }
 
-    def _new_id(self) -> str:
+    def _new_id(self, state: dict[str, Any]) -> str:
+        """Reserve an ID against all stored schedules while holding the path lock."""
+
         stamp = _utc_now().strftime("%Y%m%d-%H%M%S")
-        return f"SCH-{stamp}-{uuid4().hex[:4].upper()}"
+        suffix = uuid4().int
+        reserved = {str(item.get("id") or "").strip() for item in state.get("schedules", [])}
+        for offset in range(len(reserved) + 1):
+            candidate = f"SCH-{stamp}-{(suffix + offset) % (1 << 128):032X}"
+            if candidate not in reserved:
+                return candidate
+        raise ValueError("Unable to allocate a unique schedule ID.")
 
     def _find_item(self, state: dict[str, Any], schedule_id: str) -> dict[str, Any] | None:
         target = str(schedule_id or "").strip()
