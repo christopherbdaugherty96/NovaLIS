@@ -1,6 +1,18 @@
 # Active TODO — Nova
 
-Last reviewed: 2026-11-18.
+Last reviewed: 2026-11-18. Current scope note: 2026-12-19.
+
+## Active now — offline hosted conversation pilot
+
+1. Review draft PR #569's fictional normal-WebSocket scenario and its two
+   Governor-mediated requests through synthetic DNS/HTTP adapters. The offline
+   test proves routing and accounting, not live model reasoning or dynamic
+   recovery from the first provider response.
+2. Review the exact future outbound payloads, Data-Out grant, credential handling,
+   receipts, and Windows interruption gate before seeking separate live-test approval.
+
+Decision: `docs/decisions/2026-12-19-hosted-conversation-pilot.md`. No provider
+request, real credential use, spending, or HOLD lift is in this scope.
 
 This file is the current actionable task inventory. Historical lane detail belongs in Git history and dated proof/strategy artifacts, not in the active queue.
 

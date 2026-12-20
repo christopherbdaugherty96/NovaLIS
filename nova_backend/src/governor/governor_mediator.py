@@ -1151,17 +1151,17 @@ class GovernorMediator:
         activity_origin: str,
     ) -> ActionResult | None:
         """Admit only the explicit dashboard operation with server-bound provenance."""
-        from src.providers.synthetic_hosted_pilot import FIXTURES
+        from src.providers.synthetic_hosted_pilot import SyntheticHostedPilot
 
         pilot = governor.synthetic_hosted_pilot
         if (
-            pilot is None
+            not isinstance(pilot, SyntheticHostedPilot)
             or not pilot.profile_allows_pilot()
             or not session_id.strip()
             or not re.fullmatch(r"ui-turn-[0-9]{1,16}-[0-9]{1,10}", turn_id)
             or activity_origin != "user_action"
             or type(fixture) is not str
-            or fixture not in FIXTURES
+            or fixture not in pilot.allowed_fixtures
             or not governor.registry.is_enabled(62)
         ):
             return None

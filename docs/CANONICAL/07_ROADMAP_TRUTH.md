@@ -5,6 +5,15 @@
 This file does not redesign Nova's roadmap. It records the current owner operating sequence and
 keeps earlier checkpoints as historical provenance.
 
+## Current bounded engineering scope — 2026-12-19
+
+The owner approved fictional, default-off offline preparation for a hosted
+conversation pilot. Live API testing remains separately gated; the $0.61 ceiling,
+two-attempt restriction, and all existing HOLDs are unchanged. See the
+[pilot decision](../decisions/2026-12-19-hosted-conversation-pilot.md). The November
+local-model sequence below remains historical evidence and is deferred during
+this approved pilot work.
+
 ## Current owner operating sequence — 2026-10-27
 
 ### Active amendment — 2026-11-18

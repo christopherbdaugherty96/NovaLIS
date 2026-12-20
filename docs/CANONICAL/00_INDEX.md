@@ -1,6 +1,11 @@
 # Nova Canonical Truth — Index
 
-Last reconciled: 2026-11-18.
+Last reconciled: 2026-11-18. Current scope note: 2026-12-19.
+
+The [December 19 offline hosted conversation pilot decision](../decisions/2026-12-19-hosted-conversation-pilot.md)
+is the current bounded engineering scope. It preserves all live-provider and release
+HOLDs. The November product-evidence amendment below remains the preceding operating
+direction and evidence context.
 
 This folder is a thin **navigation and reconciliation layer**. It does not create runtime facts. Each canonical file summarizes one kind of truth and points to the implementation, generated artifact, proof, or maintained status surface that supports it.
 

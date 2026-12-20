@@ -46,6 +46,13 @@ FETCH_SHAPES = (
 # "top/lead/main story" is a natural news reference the ordinal path missed.
 TOP_STORY_RE = re.compile(r"\b(?:top|lead|main|biggest)\s+(?:story|stories|headline|headlines)\b", re.I)
 
+_RETURN_TO_NUMBERED_NEWS_RE = re.compile(
+    r"^\s*(?:back|return)\s+to\s+(?:the\s+)?(?:story|headline|article)\s*#?\s*"
+    r"(?P<number>[1-9]\d?)\s*[:,-]?\s*"
+    r"(?:what\s+did\s+(?:the\s+)?source\s+(?:actually\s+)?say\s*)?\??\s*$",
+    re.I,
+)
+
 _AWARENESS_DECISION_FOLLOWUP_PATTERNS = (
     re.compile(r"\b(?:what|which)\s+decision\s+(?:actually\s+)?(?:requires?|needs?)\s+my\s+attention\b", re.I),
     re.compile(r"\bwhat\s+do\s+i\s+need\s+to\s+decide\b", re.I),
@@ -480,6 +487,8 @@ def _select_explicit_item_key(lowered: str, state: dict[str, Any]) -> str:
     )
     active_surface = state.get("active_news_surface")
     active_key = str(state.get("active_brief_item") or "").strip()
+    if _return_to_numbered_news_index(lowered) is not None:
+        return "news"
     if _is_broad_situational_awareness_followup(lowered):
         if state.get("awareness_brief_clusters") or state.get("last_brief_clusters"):
             return "awareness_brief"
@@ -593,6 +602,8 @@ def _has_domain_discussion_shape(key: str, lowered: str, state: dict[str, Any]) 
             or re.search(r"\bwill\s+it\b", lowered) is not None
         )
     if key == "news":
+        if _return_to_numbered_news_index(lowered) is not None:
+            return True
         if _is_broad_situational_awareness_followup(lowered):
             return True
         if state.get("active_news_surface") and any(
@@ -725,6 +736,8 @@ def _news_lines(query: str, state: dict[str, Any]) -> list[str]:
             for index, item in indexed_items[:5]
         ]
     target = _ordinal_index(query)
+    if target is None:
+        target = _return_to_numbered_news_index(query)
     if target is None and _is_vague_followup(query):
         active_story = state.get("active_news_story")
         if isinstance(active_story, dict):
@@ -799,6 +812,12 @@ def _ordinal_index(query: str) -> int | None:
         if re.search(rf"\b{re.escape(token)}\b", lowered):
             return index
     return None
+
+
+def _return_to_numbered_news_index(query: str) -> int | None:
+    """Parse an explicit return; callers verify the numbered item is loaded."""
+    match = _RETURN_TO_NUMBERED_NEWS_RE.fullmatch(str(query or ""))
+    return int(match.group("number")) - 1 if match else None
 
 
 def _is_vague_followup(query: str) -> bool:
@@ -1004,6 +1023,8 @@ def _answer_news_followup(query: str, state: dict[str, Any]) -> str:
             + "\n\nThese are separate loaded items, not additional claims about the selected story."
         )
     target = _ordinal_index(query)
+    if target is None:
+        target = _return_to_numbered_news_index(query)
     if target is not None:
         selected = _remember_active_news_story(state, target)
         if selected is None:
