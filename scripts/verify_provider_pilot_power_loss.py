@@ -102,7 +102,9 @@ def worker(root: Path, stage: str, phase: str) -> None:
             raise AssertionError("Mocked transport received an altered pilot request")
         print(json.dumps({"mock_send": ATTEMPT, "route": "offline_provider_transport"}), flush=True)
         data = {
-            "model": MODEL, "service_tier": "default", "output_text": "Synthetic advisory reply.",
+            "model": MODEL, "service_tier": "default", "status": "completed",
+            "error": None, "incomplete_details": None,
+            "output_text": "Synthetic advisory reply.",
             "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
         }
         return SimpleNamespace(
