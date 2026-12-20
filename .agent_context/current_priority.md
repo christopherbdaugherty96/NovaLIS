@@ -1,5 +1,13 @@
 # Current Priority
 
+## Current approved work — offline hosted conversation pilot (2026-12-19)
+
+The owner approved fictional, default-off offline pilot preparation. No live API
+request, real credential use, spending, budget increase, new capability, or HOLD lift
+is authorized. See `docs/decisions/2026-12-19-hosted-conversation-pilot.md`.
+The November local-model evaluation sequence below is deferred while this bounded
+pilot is prepared; its historical evidence remains valid within its tested scope.
+
 ## Current owner operating amendment — 2026-11-18
 
 ```text

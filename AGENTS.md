@@ -20,6 +20,17 @@ Operational Continuity is strategic direction, not current runtime authority.
 
 The consolidated August Product/Platform strategy is merged as strategy-only guidance through PR #355. Strategy does not override current runtime truth, operational ordering, lane scope, or authority.
 
+## Current approved work — 2026-12-19
+
+The owner approved a fictional, default-off **offline hosted conversation pilot**.
+Prepare its routing/context evidence and review disclosure, credential, and spending
+boundaries without a real provider request. The $0.61 ceiling, two-attempt limit,
+Governor, and all Data-Out, B0, desktop, and distribution HOLDs remain in place.
+See `docs/decisions/2026-12-19-hosted-conversation-pilot.md`. Live provider use and
+hosted conversation activation require separate authorization. The November local
+model sequence below is deferred during this bounded work; its evidence remains
+valid within its tested scope.
+
 ## Current owner operating amendment — 2026-11-18
 
 ```text

@@ -1,6 +1,14 @@
 # Nova Current Work Status
 
-Last reviewed: 2026-11-18.
+Last reviewed: 2026-11-18. Current scope note: 2026-12-19.
+
+## Current approved scope — offline hosted conversation pilot (2026-12-19)
+
+Prepare a fictional, default-off pilot and verify normal WebSocket conversation
+routing/context offline. The two-attempt/$0.61 controls and Data-Out, B0, desktop,
+and distribution HOLDs remain unchanged. No live provider call or general hosted
+chat activation is authorized. See the [owner decision](../decisions/2026-12-19-hosted-conversation-pilot.md).
+The November local-model sequence below is retained as earlier scope-limited evidence.
 
 ## Current operating state — 2026-11-18
 

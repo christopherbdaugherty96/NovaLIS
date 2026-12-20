@@ -1,5 +1,13 @@
 # Daily Command Center
 
+## Current approved work — offline hosted conversation pilot (2026-12-19)
+
+Prepare and verify the fictional, default-off conversation pilot offline. Preserve the
+$0.61 ceiling, two-attempt restriction, and all live provider, Data-Out, desktop, B0,
+and distribution HOLDs. See the [owner decision](../decisions/2026-12-19-hosted-conversation-pilot.md).
+The earlier local lightweight five-turn sequence below remains historical product
+evidence, not the active engineering task during this approved pilot.
+
 ## Current command — product-evidence amendment (2026-11-18)
 
 ```text

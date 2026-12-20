@@ -1,6 +1,18 @@
 # Active TODO — Nova
 
-Last reviewed: 2026-11-18.
+Last reviewed: 2026-11-18. Current scope note: 2026-12-19.
+
+## Active now — offline hosted conversation pilot
+
+1. Verify the fictional sourced story, science, and return scenario through normal
+   WebSocket chat with mocked inference.
+2. Keep the existing two-request hosted transport and spending proof separate from
+   normal chat evidence; document exactly what remains unverified.
+3. Review the exact future outbound payloads, Data-Out grant, credential handling,
+   receipts, and Windows interruption gate before seeking live-test approval.
+
+Decision: `docs/decisions/2026-12-19-hosted-conversation-pilot.md`. No provider
+request, real credential use, spending, or HOLD lift is in this scope.
 
 This file is the current actionable task inventory. Historical lane detail belongs in Git history and dated proof/strategy artifacts, not in the active queue.
 

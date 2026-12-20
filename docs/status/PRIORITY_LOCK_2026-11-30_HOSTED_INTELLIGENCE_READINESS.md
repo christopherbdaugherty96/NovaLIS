@@ -2,6 +2,12 @@
 
 Owner approved November 30, 2026. The first slice covers offline dashboard and provider controls.
 
+The owner separately approved a fictional, default-off **offline hosted conversation
+pilot** on December 19, 2026. Its scope and unchanged live-use HOLD are recorded in
+[`2026-12-19-hosted-conversation-pilot.md`](../decisions/2026-12-19-hosted-conversation-pilot.md).
+This later approval permits offline preparation and verification only. Real credentials,
+provider requests, and hosted conversation activation still require separate approval.
+
 - Save credentials locally. Only the separate Test Connection action may invoke the existing connection probe under current Data-Out policy.
 - Display credential configuration and verification separately from AI settings and request authorization.
 - Preserve the Governor, Data-Out policy, runtime profile restrictions, and the local inference lock.
