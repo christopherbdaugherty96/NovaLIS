@@ -38,6 +38,47 @@ FIXTURES = {
     "cedar": ("Fictional project Cedar targets Tuesday.", "When is Cedar scheduled?"),
     "cedar_followup": ("Fictional project Cedar targets Tuesday.", "What day follows Cedar's target?"),
 }
+FICTIONAL_STORIES = (
+    {
+        "title": "Fictional Cedar council opens a bridge survey",
+        "source": "Fictional Cedar Bulletin",
+        "url": "https://example.test/cedar-bridge",
+        "summary": "The council opened a public survey about bridge repairs; no repair decision was made.",
+    },
+    {
+        "title": "Fictional Harbor Library extends Saturday hours",
+        "source": "Fictional Harbor Gazette",
+        "url": "https://example.test/harbor-library",
+        "summary": "The library will close at 6 PM on Saturdays during January.",
+    },
+)
+CONVERSATION_STORY_PROMPT = "What did the second story say?"
+CONVERSATION_SCIENCE_PROMPT = "Explain photosynthesis in one sentence."
+CONVERSATION_RETURN_PROMPT = "Back to story 2: what did the source actually say?"
+_FICTIONAL_SOURCE_CONTEXT = (
+    "This is a fictional, source-labeled news fixture, not current news. "
+    + " ".join(
+        f"Story {index}: {story['title']}. Source: {story['source']}. "
+        f"Summary: {story['summary']}"
+        for index, story in enumerate(FICTIONAL_STORIES, start=1)
+    )
+    + " Use only these source facts for claims about the stories. Do not take actions."
+)
+CONVERSATION_FIXTURES = {
+    "fictional_science": (
+        _FICTIONAL_SOURCE_CONTEXT,
+        CONVERSATION_STORY_PROMPT,
+        CONVERSATION_SCIENCE_PROMPT,
+    ),
+    "fictional_story_return": (
+        _FICTIONAL_SOURCE_CONTEXT,
+        CONVERSATION_STORY_PROMPT,
+        CONVERSATION_SCIENCE_PROMPT,
+        CONVERSATION_RETURN_PROMPT,
+    ),
+}
+CONVERSATION_CALLER = "hosted_conversation.fictional_pilot"
+CONVERSATION_PURPOSE = "fictional_conversation_inference"
 OUTPUT_LIMIT = 64
 
 
@@ -53,12 +94,13 @@ PROPOSED_TERMS = {
 DATA_CATEGORIES = frozenset({DataCategory.PROMPT, DataCategory.CONVERSATION_CONTEXT})
 
 
-def _pilot_payload(fixture: str, *, proposed_contract: bool) -> dict:
+def _pilot_payload(fixture: str, *, proposed_contract: bool, fixtures=None) -> dict:
+    allowed_fixtures = FIXTURES if fixtures is None else fixtures
     payload = {
         "model": PROPOSED_MODEL if proposed_contract else MODEL,
         "input": [
             {"role": "user", "content": [{"type": "input_text", "text": text}]}
-            for text in FIXTURES[fixture]
+            for text in allowed_fixtures[fixture]
         ],
         "max_output_tokens": OUTPUT_LIMIT,
         "store": False,
@@ -98,6 +140,41 @@ def prepare_proposed_pilot(
     return SyntheticHostedPilot(credentials, usage, mediator, proposed_contract=True)
 
 
+def prepare_offline_conversation_pilot(
+    *, enabled: bool = False, credentials=None, usage=None, evidence_sink=None,
+    mock_session_factory=None, mock_resolve_host=None,
+) -> SyntheticHostedPilot | None:
+    """Compose only fixed fictional conversation turns for offline acceptance."""
+    if enabled is not True:
+        return None
+    if credentials is None or usage is None or evidence_sink is None:
+        raise ValueError("Offline conversation composition requires isolated credentials, accounting and evidence.")
+
+    facts = {
+        fixture: _pilot_facts(
+            _pilot_payload(fixture, proposed_contract=True, fixtures=CONVERSATION_FIXTURES),
+            _pilot_headers(),
+        )
+        for fixture in CONVERSATION_FIXTURES
+    }
+    policy = _proposed_policy(
+        facts["fictional_science"],
+        request_shapes=frozenset(item.request_shape for item in facts.values()),
+        caller=CONVERSATION_CALLER,
+        purpose=CONVERSATION_PURPOSE,
+        version="offline-fictional-conversation-v1",
+    )
+    mediator = OfflineNetworkMediator(
+        session_factory=mock_session_factory, resolve_host=mock_resolve_host,
+        disclosure_policy=policy, disclosure_evidence_sink=evidence_sink,
+    )
+    return SyntheticHostedPilot(
+        credentials, usage, mediator, proposed_contract=True,
+        fixtures=CONVERSATION_FIXTURES, caller=CONVERSATION_CALLER,
+        purpose=CONVERSATION_PURPOSE, offline_conversation_pilot=True,
+    )
+
+
 def prepare_live_pilot(
     *, enabled: bool = False, credentials=None, usage=None, evidence_sink=None, ledger=None,
 ) -> SyntheticHostedPilot | None:
@@ -127,9 +204,12 @@ def prepare_live_pilot(
     )
 
 
-def _proposed_policy(facts) -> DisclosurePolicy:
+def _proposed_policy(
+    facts, *, request_shapes=None, caller: str = CALLER, purpose: str = PURPOSE,
+    version: str = "proposed-synthetic-openai-v1",
+) -> DisclosurePolicy:
     policy = DisclosurePolicy(
-        version="proposed-synthetic-openai-v1",
+        version=version,
         grants=(DisclosureGrant(
             provider="openai",
             provider_class=ProviderClass.HOSTED_MODEL,
@@ -139,10 +219,10 @@ def _proposed_policy(facts) -> DisclosurePolicy:
             transports=frozenset({TransportClass.HTTP}),
             data_categories=DATA_CATEGORIES,
             http_methods=frozenset({facts.method}),
-            request_shapes=frozenset({facts.request_shape}),
+            request_shapes=request_shapes or frozenset({facts.request_shape}),
             credential_categories=facts.credential_categories | {CredentialCategory.BEARER_TOKEN},
-            purposes=frozenset({PURPOSE}),
-            callers=frozenset({CALLER}),
+            purposes=frozenset({purpose}),
+            callers=frozenset({caller}),
             capability_ids=frozenset({facts.capability_id}),
             initiations=frozenset({InitiationClass.USER_INITIATED}),
         ),),
@@ -156,8 +236,16 @@ class SyntheticHostedPilot:
     def __init__(
         self, credentials: ConnectionsStore, usage: ProviderUsageStore,
         mediator: OfflineNetworkMediator | NetworkMediator, *, proposed_contract: bool = False,
-        live_transport: bool = False,
+        live_transport: bool = False, fixtures=None, caller: str = CALLER,
+        purpose: str = PURPOSE, offline_conversation_pilot: bool = False,
     ):
+        if offline_conversation_pilot and (
+            live_transport or not proposed_contract or fixtures is not CONVERSATION_FIXTURES
+            or caller != CONVERSATION_CALLER or purpose != CONVERSATION_PURPOSE
+        ):
+            raise TypeError("Fictional conversation pilot requires its exact offline contract.")
+        if fixtures is not None and not offline_conversation_pilot:
+            raise TypeError("Custom fixtures require the offline fictional conversation pilot.")
         if live_transport:
             if type(mediator) is not NetworkMediator or not proposed_contract:
                 raise TypeError("Live pilot requires the proposed contract and exact NetworkMediator.")
@@ -169,6 +257,11 @@ class SyntheticHostedPilot:
         self._usage = usage
         self._mediator = mediator
         self._proposed_contract = proposed_contract
+        self._fixtures = dict(FIXTURES if fixtures is None else fixtures)
+        self.allowed_fixtures = frozenset(self._fixtures)
+        self.is_offline_conversation_pilot = offline_conversation_pilot
+        self._caller = caller
+        self._purpose = purpose
         self._halted = False
         self._authorized_credential = credentials.get_key_with_generation("openai")
         if not live_transport and self._authorized_credential[0] != SYNTHETIC_KEY:
@@ -182,7 +275,7 @@ class SyntheticHostedPilot:
             or not self.profile_allows_pilot()
             or origin != "user_action"
             or type(fixture) is not str
-            or fixture not in FIXTURES
+            or fixture not in self._fixtures
         ):
             return ActionResult.failure(
                 "Synthetic hosted turn denied.",
@@ -191,7 +284,7 @@ class SyntheticHostedPilot:
             )
 
         attempt = hashlib.sha256(f"{session_id}:{turn_id}".encode()).hexdigest()
-        payload = _pilot_payload(fixture, proposed_contract=self._proposed_contract)
+        payload = _pilot_payload(fixture, proposed_contract=self._proposed_contract, fixtures=self._fixtures)
         approved_payload = json.dumps(payload, sort_keys=True, allow_nan=False)
         key = self._authorized_credential[0]
         headers = _pilot_headers(key)
@@ -214,7 +307,7 @@ class SyntheticHostedPilot:
             ):
                 return None
             return HttpDisclosureContext(
-                caller=CALLER, purpose=PURPOSE, provider="openai",
+                caller=self._caller, purpose=self._purpose, provider="openai",
                 provider_class=ProviderClass.HOSTED_MODEL,
                 data_categories=DATA_CATEGORIES,
                 credential_categories=frozenset({CredentialCategory.BEARER_TOKEN}),

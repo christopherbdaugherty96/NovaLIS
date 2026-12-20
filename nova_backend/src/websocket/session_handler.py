@@ -175,6 +175,61 @@ def _trim_session_context(
     del session_context[:-context_limit]
 
 
+def _offline_hosted_conversation_fixture(
+    text: str,
+    session_state: dict[str, Any],
+    session_context: list[dict[str, Any]],
+) -> str:
+    """Select only a server-owned fictional pilot turn from verified session facts."""
+    from src.providers.synthetic_hosted_pilot import (
+        CONVERSATION_RETURN_PROMPT,
+        CONVERSATION_SCIENCE_PROMPT,
+        CONVERSATION_STORY_PROMPT,
+        FICTIONAL_STORIES,
+    )
+
+    if any(session_state.get(key) for key in (
+        "pending_governed_confirm", "pending_web_open", "pending_interpret_confirm",
+        "pending_reminder", "pending_escalation",
+    )):
+        return ""
+    if list(session_state.get("news_cache") or []) != list(FICTIONAL_STORIES):
+        return ""
+    user_turns = [row.get("content") for row in session_context if row.get("role") == "user"]
+    story = FICTIONAL_STORIES[1]
+    story_grounded = any(
+        session_context[index].get("role") == "user"
+        and session_context[index].get("content") == CONVERSATION_STORY_PROMPT
+        and session_context[index + 1].get("role") in {"assistant", "nova_result"}
+        and all(
+            str(value) in str(session_context[index + 1].get("content") or "")
+            for value in (story["title"], story["source"], story["summary"])
+        )
+        for index in range(len(session_context) - 1)
+    )
+    if not story_grounded:
+        return ""
+    if (
+        text == CONVERSATION_SCIENCE_PROMPT
+        and user_turns == [CONVERSATION_STORY_PROMPT]
+        and not session_state.get("_fictional_hosted_science_done")
+    ):
+        return "fictional_science"
+    if (
+        text == CONVERSATION_RETURN_PROMPT
+        and user_turns == [CONVERSATION_STORY_PROMPT, CONVERSATION_SCIENCE_PROMPT]
+        and session_state.get("_fictional_hosted_science_done")
+    ):
+        science_recorded = any(
+            session_context[index].get("role") == "user"
+            and session_context[index].get("content") == CONVERSATION_SCIENCE_PROMPT
+            and session_context[index + 1].get("role") == "nova_result"
+            for index in range(len(session_context) - 1)
+        )
+        return "fictional_story_return" if science_recorded else ""
+    return ""
+
+
 def local_chat_usage_meta(user_text: str, response_text: str) -> dict[str, Any]:
     """Build display-only local usage metadata for a completed advisory turn."""
     try:
@@ -1932,6 +1987,13 @@ async def run_websocket_session(
 
             if msg_type == "synthetic_hosted_chat":
                 turn_id = msg.get("turn_id")
+                if pilot is not None and getattr(pilot, "is_offline_conversation_pilot", False):
+                    await ws_send(ws, {
+                        "type": "synthetic_hosted_result", "turn_id": turn_id,
+                        "message": "The fictional conversation pilot accepts only its exact chat turns.",
+                        "success": False, "cost_nanos": 0, "hosted_attempt_state": "denied",
+                    })
+                    continue
                 if (
                     not isinstance(turn_id, str)
                     or not re.fullmatch(r"ui-turn-[0-9]{1,16}-[0-9]{1,10}", turn_id)
@@ -2062,6 +2124,48 @@ async def run_websocket_session(
                 silent_widget_refresh=silent_widget_refresh,
                 command_text=raw_text,
             )
+
+            if (
+                pilot is not None
+                and getattr(pilot, "is_offline_conversation_pilot", False)
+                and msg_type == "chat"
+                and not silent_widget_refresh
+            ):
+                from src.providers.synthetic_hosted_pilot import (
+                    CONVERSATION_RETURN_PROMPT,
+                    CONVERSATION_SCIENCE_PROMPT,
+                )
+
+                if raw_text in {CONVERSATION_SCIENCE_PROMPT, CONVERSATION_RETURN_PROMPT}:
+                    fixture = _offline_hosted_conversation_fixture(
+                        raw_text, session_state, session_context,
+                    )
+                    result = None
+                    if fixture and current_activity_origin == ActivityOrigin.USER_ACTION.value:
+                        try:
+                            result = await asyncio.to_thread(
+                                GovernorMediator.invoke_synthetic_hosted_turn,
+                                governor, fixture,
+                                session_id=session_id,
+                                turn_id=incoming_turn_id,
+                                activity_origin=ActivityOrigin.USER_ACTION.value,
+                            )
+                        except MaintenanceActiveError:
+                            pass
+                    if result is None:
+                        message = "Fictional hosted conversation denied before transmission."
+                        await _complete_immediate_turn(message, remember_response=False)
+                        continue
+                    details = dict(result.structured_data or {})
+                    message = (
+                        guard_general_chat_action_claim(details.get("advisory_text") or result.message)
+                        if result.success
+                        else result.message
+                    )
+                    if result.success and fixture == "fictional_science":
+                        session_state["_fictional_hosted_science_done"] = True
+                    await _complete_immediate_turn(message, tone_domain="daily")
+                    continue
 
             previous_source = None
             if not silent_widget_refresh:

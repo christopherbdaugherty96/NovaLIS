@@ -43,13 +43,12 @@ model-backed turns need four attempts and therefore exceed the unchanged two-att
 limit. Do not batch turns into one request, reset the ledger, or call a scripted
 transcript live continuity proof.
 
-Offline WebSocket routing/context tests and the existing two-request mocked hosted
-transport tests are separate evidence. The current `synthetic_hosted_chat` route bypasses
-normal conversation history, so its two Cedar calls alone do not establish contextual
-continuity. A future live design could use two deterministic local turns followed by at
-most two explicitly approved hosted turns, but that route and its exact outbound
-payloads have not been authorized or verified. Full four-call hosted conversation
-acceptance is blocked by the current attempt limit.
+The earlier `synthetic_hosted_chat` route bypasses normal conversation history, so its
+two Cedar calls alone do not establish contextual continuity. This branch adds a
+default-off test composition path for two fixed fictional requests in the normal WebSocket
+chat timeline. The first two turns stay local. Each of the next two turns consumes one
+durable pilot attempt. Full four-call hosted conversation acceptance is blocked by the
+current attempt limit.
 
 The candidate two-attempt live shape is explicit:
 
@@ -57,14 +56,17 @@ The candidate two-attempt live shape is explicit:
 | --- | --- | ---: |
 | Load the two fictional headlines | Local governed news fixture | 0 |
 | Ask what story 2 says | Local answer from that visible source | 0 |
-| Ask for a one-sentence photosynthesis explanation | Fixed fictional hosted request, if separately approved | 1 |
-| Return to story 2 and ask what its source says | Fixed, source-bound hosted request, if separately approved | 1 |
+| Ask for a one-sentence photosynthesis explanation | Fixed fictional hosted request through a mocked offline adapter | 1 |
+| Return to story 2 and ask what its source says | Fixed, source-bound hosted request through a mocked offline adapter | 1 |
 
-The final outbound request must be constructed from validated session state and the
-approved fictional source; it must not take arbitrary WebSocket text as provider
-input. This table is a design candidate, not an installed hosted routing path or an
-approved Data-Out grant. If either local turn requires a provider request, the
-four-turn scenario cannot fit this pilot's current attempt limit.
+The request is selected only after validating the fictional news fixture, the local
+source-grounded answer, and the exact user-turn sequence. Provider-bound prompts are
+server-owned constants; arbitrary WebSocket text is not copied into them. The second
+request carries the fixed story facts and prior user prompts, but does not carry the
+variable first model answer. This is fixed contextual prompting, not proof of full
+dynamic hosted continuity. No live Data-Out grant or production hosted routing is
+approved. If either local turn requires a provider request, the four-turn scenario
+cannot fit this pilot's current attempt limit.
 
 ## Security and activation review
 
@@ -92,9 +94,14 @@ source-labeled story. The four-turn test verifies this path with one mocked loca
 model response for the science turn. It does not invoke the hosted provider or
 establish live model quality.
 
-The existing mocked hosted-transport tests separately verify two exact requests,
-durable accounting, denial of a third request, and fail-closed outcomes. They do not
-share the normal chat timeline. The offline results therefore remain two distinct
-pieces of evidence; an integrated hosted conversation and its exact outbound
-payloads remain unverified. The owner must review those payloads and the two-call
-scenario before any live test authorization.
+The new offline composition test verifies that one ordinary WebSocket session routes
+the two fictional hosted turns through the Governor, an `OfflineNetworkMediator`,
+exact request-shape admission, disclosure evidence, and durable attempt accounting.
+A third request and direct client fixture selection are denied. The existing Cedar
+tests continue to cover their separate synthetic contract. These tests use synthetic
+credentials and mocked DNS/HTTP adapters. `OfflineNetworkMediator` relies on those
+injected adapters; it is not a guarantee about arbitrary Python callers. No production
+startup composes this pilot. These tests establish local routing and control behavior,
+not real provider reasoning, real network delivery, or user-visible hosted quality.
+The owner must review the exact payloads and two-call scenario before any live test
+authorization.
