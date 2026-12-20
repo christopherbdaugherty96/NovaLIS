@@ -353,6 +353,12 @@ class SyntheticHostedPilot:
         try:
             if self._proposed_contract and not self._matches_provider_contract(response, data, usage):
                 raise PilotBudgetError("Provider response differs from the proposed contract.")
+            if self._proposed_contract:
+                response_status = data.get("status")
+                if type(response_status) is not str or response_status not in {
+                    "completed", "incomplete", "failed", "cancelled",
+                }:
+                    raise PilotBudgetError("Provider response outcome is not final.")
             cost = self._usage.settle_pilot_attempt(
                 attempt,
                 input_tokens=usage.get("input_tokens") if isinstance(usage, dict) else None,
@@ -363,6 +369,17 @@ class SyntheticHostedPilot:
             return ActionResult.failure(
                 "Hosted usage could not be reconciled. Cost is unknown.",
                 structured_data={"hosted_attempt_state": "uncertain", "cost_nanos": None},
+                request_id=request.request_id,
+            )
+
+        if self._proposed_contract and (
+            data["status"] != "completed"
+            or data.get("error") is not None
+            or data.get("incomplete_details") is not None
+        ):
+            return ActionResult.failure(
+                "Hosted response did not complete. Usage was recorded.",
+                structured_data={"hosted_attempt_state": "settled", "cost_nanos": cost},
                 request_id=request.request_id,
             )
 
