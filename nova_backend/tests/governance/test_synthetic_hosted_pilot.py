@@ -132,7 +132,8 @@ def pilot_app(monkeypatch, tmp_path, request):
             raise requests.Timeout("Synthetic timeout.")
         data = {"output_text": "Synthetic advisory reply.", "usage": {"input_tokens": 3, "output_tokens": 2}}
         if proposed:
-            data.update(model=PROPOSED_MODEL, service_tier="default")
+            data.update(model=PROPOSED_MODEL, service_tier="default", status="completed",
+                        error=None, incomplete_details=None)
             data["usage"]["total_tokens"] = 5
             if transport_outcome.kind == "wrong_model":
                 data["model"] = MODEL
@@ -142,6 +143,24 @@ def pilot_app(monkeypatch, tmp_path, request):
                 data["usage"]["total_tokens"] = 100
             elif transport_outcome.kind == "out_of_bounds":
                 data["usage"].update(output_tokens=65, total_tokens=68)
+            elif transport_outcome.kind == "incomplete":
+                data.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+            elif transport_outcome.kind == "failed":
+                data.update(status="failed", error={"message": "Synthetic provider failure."})
+            elif transport_outcome.kind == "cancelled":
+                data["status"] = "cancelled"
+            elif transport_outcome.kind == "completed_with_error":
+                data["error"] = {"message": "Synthetic provider error."}
+            elif transport_outcome.kind == "completed_with_incomplete_details":
+                data["incomplete_details"] = {"reason": "max_output_tokens"}
+            elif transport_outcome.kind in {"queued", "in_progress", "unexpected_status"}:
+                data["status"] = transport_outcome.kind
+            elif transport_outcome.kind == "missing_status":
+                del data["status"]
+            elif transport_outcome.kind == "status_list":
+                data["status"] = []
+            elif transport_outcome.kind == "status_dict":
+                data["status"] = {}
         if transport_outcome.kind == "empty":
             data["output_text"] = ""
         elif transport_outcome.kind == "missing_usage":
@@ -609,6 +628,7 @@ def test_live_transport_seam_uses_isolated_key_and_mocked_network(pilot_app, mon
             status_code=200, content=b"{}", is_redirect=False, is_permanent_redirect=False,
             raise_for_status=lambda: None,
             json=lambda: {"model": PROPOSED_MODEL, "service_tier": "default",
+                          "status": "completed", "error": None, "incomplete_details": None,
                           "output_text": "Synthetic advisory reply.",
                           "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}},
         )
@@ -659,7 +679,37 @@ def test_proposed_contract_only_sends_two_exact_mock_requests(pilot_app):
 
 
 @pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
-@pytest.mark.parametrize("outcome", ["wrong_model", "wrong_tier", "missing_usage", "inconsistent_usage", "out_of_bounds", "timeout"])
+@pytest.mark.parametrize("outcome", [
+    "incomplete", "failed", "cancelled", "completed_with_error",
+    "completed_with_incomplete_details",
+])
+def test_proposed_terminal_non_success_settles_cost_without_showing_partial_text(pilot_app, outcome):
+    pilot_app.outcomes.kind = outcome
+    pilot_app.turn_ids.append("ui-turn-1-1")
+    with pilot_app.client.websocket_connect("/ws") as ws:
+        receive_type(ws, "synthetic_hosted_ready")
+        result = send_turn(ws)
+
+    assert result["success"] is False
+    assert result["hosted_attempt_state"] == "settled"
+    assert result["cost_nanos"] == 11_250
+    assert "Synthetic advisory reply." not in result["message"]
+    assert len(pilot_app.sends) == len(pilot_app.dns_calls) == 1
+    [attempt] = json.loads(pilot_app.usage_path.read_text())["pilot"]["attempts"].values()
+    assert attempt["settled"] == 11_250
+    completions = [
+        json.loads(line) for line in (pilot_app.usage_path.parent / "governor.jsonl").read_text().splitlines()
+        if json.loads(line)["event_type"] == "ACTION_COMPLETED"
+    ]
+    assert len(completions) == 1 and completions[0]["success"] is False
+
+
+@pytest.mark.parametrize("pilot_app", ["proposed"], indirect=True)
+@pytest.mark.parametrize("outcome", [
+    "wrong_model", "wrong_tier", "missing_usage", "inconsistent_usage",
+    "out_of_bounds", "timeout", "queued", "in_progress", "missing_status",
+    "unexpected_status", "status_list", "status_dict",
+])
 def test_proposed_contract_holds_reservation_and_suspends_on_uncertainty(pilot_app, outcome):
     pilot_app.outcomes.kind = outcome
     pilot_app.turn_ids.append("ui-turn-1-1")

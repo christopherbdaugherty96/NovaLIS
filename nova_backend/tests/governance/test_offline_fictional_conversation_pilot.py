@@ -78,7 +78,8 @@ def conversation_pilot(monkeypatch, tmp_path):
             else "The Fictional Harbor Gazette said the library will close at 6 PM on Saturdays during January."
         )
         data = {
-            "model": PROPOSED_MODEL, "service_tier": "default", "output_text": text,
+            "model": PROPOSED_MODEL, "service_tier": "default", "status": "completed",
+            "error": None, "incomplete_details": None, "output_text": text,
             "usage": {"input_tokens": 40, "output_tokens": 12, "total_tokens": 52},
         }
         return SimpleNamespace(
