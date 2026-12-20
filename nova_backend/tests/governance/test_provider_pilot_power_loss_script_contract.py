@@ -1,10 +1,16 @@
 """The offline recovery controller must reach settlement after a completed mock response."""
 
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from scripts import verify_provider_pilot_power_loss as proof
+PROOF_PATH = Path(__file__).resolve().parents[3] / "scripts" / "verify_provider_pilot_power_loss.py"
+proof_spec = spec_from_file_location("nova_provider_pilot_power_loss_proof", PROOF_PATH)
+assert proof_spec is not None and proof_spec.loader is not None
+proof = module_from_spec(proof_spec)
+proof_spec.loader.exec_module(proof)
 
 
 class SelectedPhaseReached(Exception):
