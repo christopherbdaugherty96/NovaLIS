@@ -246,6 +246,20 @@ send("chat", "current", "Actual reply");
 send("chat_done", "current");
 assert.equal(terminal, "Completed");
 assert.equal(workflowFocusState.now, "Actual reply");
+for (const hosted_attempt_state of ["denied", "uncertain", "settled"]) {
+  reset();
+  send("chat", "current", "The simulated pilot did not complete.");
+  receive({
+    type: "chat_done", turn_id: "current",
+    usage_meta: {
+      route: "offline_hosted_pilot", hosted_attempt_state,
+      hosted_response_success: false, summary: `Simulated ${hosted_attempt_state} outcome.`,
+    },
+  });
+  assert.equal(terminal, "Failed");
+  assert.equal(workflowFocusState.status, "Needs adjustment");
+  assert.equal(workflowFocusState.now, `Simulated ${hosted_attempt_state} outcome.`);
+}
 reset();
 send("chat_stream", "current", "Actual ");
 send("chat_stream", "current", "stream");

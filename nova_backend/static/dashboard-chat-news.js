@@ -3077,32 +3077,46 @@ function connectWebSocket() {
           renderTrustCenterPage();
         }
         break;
-      case "chat_done":
+      case "chat_done": {
         if (manualTurnInFlight && msg.turn_id !== activeManualTurnId) break;
         finalizeStreamBubble(msg.turn_id || "", msg.usage_meta || null);
+        const offlinePilotMeta = msg.usage_meta?.route === "offline_hosted_pilot" ? msg.usage_meta : null;
+        const offlinePilotFailed = offlinePilotMeta && offlinePilotMeta.hosted_response_success !== true;
+        const offlinePilotReason = offlinePilotFailed
+          ? String(offlinePilotMeta.summary || "The offline hosted simulation did not complete.")
+          : "";
         if (manualTurnInFlight && !manualTurnAssistantSeen) {
           if (Date.now() - manualTurnStartedAt < 60000) break;
           updateWorkflowFocusFromError("Nova ended this request without a visible response.");
           clearActiveManualTurn("Failed", "Nova ended the turn without a visible assistant message.");
         }
         if (manualTurnInFlight && manualTurnAssistantSeen) {
-          if (workflowFocusState.awaitingResponse) {
-            workflowFocusState.status = "Completed";
-            workflowFocusState.now = "See the result card for this request.";
+          if (workflowFocusState.awaitingResponse || offlinePilotFailed) {
+            workflowFocusState.status = offlinePilotFailed ? "Needs adjustment" : "Completed";
+            workflowFocusState.now = offlinePilotFailed
+              ? offlinePilotReason
+              : "See the result card for this request.";
             workflowFocusState.awaitingResponse = false;
             renderWorkflowFocusWidget();
           }
-          clearActiveManualTurn("Completed", "Nova completed the active turn.");
+          clearActiveManualTurn(
+            offlinePilotFailed ? "Failed" : "Completed",
+            offlinePilotFailed ? offlinePilotReason : "Nova completed the active turn."
+          );
         }
         if (!manualTurnInFlight && waitingForAssistant) {
           waitingForAssistant = false;
           setChatComposerBusy(false);
           setLoadingHint("");
           setThinkingBar(false);
-          markManualTurnTerminal("Completed", "Nova completed the active request.");
+          markManualTurnTerminal(
+            offlinePilotFailed ? "Failed" : "Completed",
+            offlinePilotFailed ? offlinePilotReason : "Nova completed the active request."
+          );
         }
         if (typeof fetchAndRenderReceipts === "function") fetchAndRenderReceipts();
         break;
+      }
       case "thought":
         if (pendingThoughtMessageId && msg.message_id === pendingThoughtMessageId) {
           const anchor = messageMeta.get(msg.message_id);
