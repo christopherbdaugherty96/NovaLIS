@@ -10,6 +10,21 @@
 
 [Quickstart](QUICKSTART.md) · [Architecture](#how-it-works) · [Verification](#verification-and-current-limits) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 
+## Nova currently consists of:
+A JavaScript dashboard.
+WebSocket conversation infrastructure.
+Local model integration.
+Conversation context handling.
+Governed memory.
+Permission and execution boundaries.
+Persistent action receipts.
+Scheduling and reminder infrastructure.
+Experimental hosted reasoning.
+Bounded OpenClaw-related automation components.
+The central design principle is:
+Intelligence does not equal authority.
+AI models can reason, interpret and propose actions, but Nova determines whether the proposed action is authorized and whether its outcome can be verified.
+
 ## What I built
 
 - A Governor-mediated execution path with a capability registry, per-action approval where required, an execution boundary, and action receipts.
