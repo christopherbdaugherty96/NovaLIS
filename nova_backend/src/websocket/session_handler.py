@@ -230,6 +230,33 @@ def _offline_hosted_conversation_fixture(
     return ""
 
 
+def _offline_hosted_usage_meta(state: Any, cost_nanos: Any, *, success: bool) -> dict[str, Any]:
+    """Describe mocked pilot accounting without presenting it as a provider charge."""
+    outcome = state if type(state) is str and state in {"settled", "denied", "uncertain"} else "uncertain"
+    meta: dict[str, Any] = {
+        "route": "offline_hosted_pilot",
+        "route_label": "Offline hosted simulation",
+        "metered": False,
+        "hosted_attempt_state": outcome,
+        "hosted_response_success": bool(success) if outcome == "settled" else False,
+    }
+    if outcome == "settled" and type(cost_nanos) is int and cost_nanos >= 0:
+        dollars, nanos = divmod(cost_nanos, 1_000_000_000)
+        meta["cost_nanos"] = cost_nanos
+        verdict = "completed" if success else "failed after accounting"
+        meta["summary"] = (
+            f"Simulated provider attempt {verdict}; modeled usage ${dollars}.{nanos:09d}. "
+            "This is not a provider billing receipt."
+        )
+    elif outcome == "denied":
+        meta["cost_nanos"] = 0
+        meta["summary"] = "Simulated provider attempt denied before transmission; no settled usage."
+    else:
+        meta["hosted_attempt_state"] = "uncertain"
+        meta["summary"] = "Simulated provider outcome uncertain; modeled usage is unknown."
+    return meta
+
+
 def local_chat_usage_meta(user_text: str, response_text: str) -> dict[str, Any]:
     """Build display-only local usage metadata for a completed advisory turn."""
     try:
@@ -1472,6 +1499,7 @@ async def run_websocket_session(
         remembered_response: str | None = None,
         speakable_message: str | None = None,
         tone_domain: str | None = None,
+        usage_meta: dict[str, Any] | None = None,
     ) -> None:
         clean_message = str(message or "")
         remembered = str(remembered_response if remembered_response is not None else clean_message)
@@ -1482,8 +1510,9 @@ async def run_websocket_session(
             clean_message,
             suggested_actions=suggested_actions,
             tone_domain=tone_domain,
+            usage_meta=usage_meta,
         )
-        await send_chat_done(ws)
+        await send_chat_done(ws, usage_meta=usage_meta)
         _maybe_auto_speak_for_voice_turn(
             session_state,
             str(speakable_message if speakable_message is not None else presented_message or "").strip(),
@@ -2154,7 +2183,10 @@ async def run_websocket_session(
                             pass
                     if result is None:
                         message = "Fictional hosted conversation denied before transmission."
-                        await _complete_immediate_turn(message, remember_response=False)
+                        await _complete_immediate_turn(
+                            message, remember_response=False,
+                            usage_meta=_offline_hosted_usage_meta("denied", 0, success=False),
+                        )
                         continue
                     details = dict(result.structured_data or {})
                     message = (
@@ -2164,7 +2196,13 @@ async def run_websocket_session(
                     )
                     if result.success and fixture == "fictional_science":
                         session_state["_fictional_hosted_science_done"] = True
-                    await _complete_immediate_turn(message, tone_domain="daily")
+                    await _complete_immediate_turn(
+                        message, tone_domain="daily",
+                        usage_meta=_offline_hosted_usage_meta(
+                            details.get("hosted_attempt_state"),
+                            details.get("cost_nanos"), success=bool(result.success),
+                        ),
+                    )
                     continue
 
             previous_source = None

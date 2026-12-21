@@ -12,6 +12,7 @@ from src import brain_server
 from src.actions.action_result import ActionResult
 from src.connections.connections_store import ConnectionsStore
 from src.governor.disclosure_policy import JsonlDisclosureEvidenceSink, VerifiedLocalEvidenceTarget
+from src.governor.exceptions import NetworkMediatorError
 from src.governor.governor_mediator import GovernorMediator
 from src.governor.network_mediator import OfflineNetworkMediator
 from src.ledger.writer import LedgerWriter
@@ -109,6 +110,40 @@ def _invoke(state, fixture, sequence):
         state.governor, fixture, session_id="fictional-session",
         turn_id=f"ui-turn-1-{sequence}", activity_origin="user_action",
     )
+
+
+def _install_fictional_news_context(monkeypatch):
+    async def fictional_news(_governor, command, _session_id, **_kwargs):
+        assert command == "news"
+        return 56, ActionResult.ok(
+            "Two fictional headlines loaded.", capability_id=56,
+            data={"widget": {"type": "news", "items": list(FICTIONAL_STORIES)}},
+        )
+
+    monkeypatch.setattr(brain_server, "invoke_governed_text_command", fictional_news)
+    monkeypatch.setattr("src.llm.llm_manager.llm_manager.health_check", lambda: False)
+    monkeypatch.setattr(
+        "src.memory.governed_memory_store.GovernedMemoryStore.list_items",
+        lambda self, **kwargs: [],
+    )
+
+
+def _turn_frames(ws, sequence):
+    return [
+        frame for frame in ws.sent_messages
+        if frame.get("turn_id") == f"ui-turn-1-{sequence}"
+        and frame.get("type") in {"chat", "chat_done"}
+    ]
+
+
+def _run_normal_science_turn():
+    ws = _ScriptedWebSocket([
+        {"type": "chat", "text": "news", "turn_id": "ui-turn-1-1"},
+        {"type": "chat", "text": CONVERSATION_STORY_PROMPT, "turn_id": "ui-turn-1-2"},
+        {"type": "chat", "text": CONVERSATION_SCIENCE_PROMPT, "turn_id": "ui-turn-1-3"},
+    ])
+    asyncio.run(brain_server.websocket_endpoint(ws))
+    return ws
 
 
 def test_conversation_factory_is_default_off_and_accepts_only_isolated_inputs():
@@ -209,20 +244,7 @@ def test_normal_websocket_conversation_uses_only_two_fixed_offline_requests(
     conversation_pilot, monkeypatch,
 ):
     state = conversation_pilot
-
-    async def fictional_news(_governor, command, _session_id, **_kwargs):
-        assert command == "news"
-        return 56, ActionResult.ok(
-            "Two fictional headlines loaded.", capability_id=56,
-            data={"widget": {"type": "news", "items": list(FICTIONAL_STORIES)}},
-        )
-
-    monkeypatch.setattr(brain_server, "invoke_governed_text_command", fictional_news)
-    monkeypatch.setattr("src.llm.llm_manager.llm_manager.health_check", lambda: False)
-    monkeypatch.setattr(
-        "src.memory.governed_memory_store.GovernedMemoryStore.list_items",
-        lambda self, **kwargs: [],
-    )
+    _install_fictional_news_context(monkeypatch)
     ws = _ScriptedWebSocket([
         {"type": "chat", "text": "news", "turn_id": "ui-turn-1-1"},
         {"type": "chat", "text": CONVERSATION_STORY_PROMPT, "turn_id": "ui-turn-1-2"},
@@ -249,3 +271,84 @@ def test_normal_websocket_conversation_uses_only_two_fixed_offline_requests(
     denial = [frame for frame in ws.sent_messages if frame.get("type") == "synthetic_hosted_result"]
     assert len(denial) == 1 and denial[0]["hosted_attempt_state"] == "denied"
     assert denial[0]["cost_nanos"] == 0
+    for sequence, attempt_state, success, cost in (
+        (3, "settled", True, 84_000),
+        (4, "settled", True, 84_000),
+        (5, "denied", False, 0),
+    ):
+        frames = _turn_frames(ws, sequence)
+        assert [frame["type"] for frame in frames] == ["chat", "chat_done"]
+        assert frames[0]["usage_meta"] == frames[1]["usage_meta"]
+        meta = frames[0]["usage_meta"]
+        assert meta["route_label"] == "Offline hosted simulation"
+        assert meta["hosted_attempt_state"] == attempt_state
+        assert meta["hosted_response_success"] is success
+        assert meta["cost_nanos"] == cost
+        assert "estimated_cost_usd" not in meta
+        if success:
+            assert "modeled usage $0.000084000" in meta["summary"]
+            assert "not a provider billing receipt" in meta["summary"]
+        else:
+            assert "no settled usage" in meta["summary"]
+
+
+def test_normal_websocket_marks_uncertain_hosted_outcome_without_cost_claim(
+    conversation_pilot, monkeypatch,
+):
+    state = conversation_pilot
+    _install_fictional_news_context(monkeypatch)
+
+    def interrupted(*_args, **_kwargs):
+        raise NetworkMediatorError("Mock transport interrupted after attempt reservation.")
+
+    monkeypatch.setattr(state.pilot._mediator, "request", interrupted)
+    ws = _run_normal_science_turn()
+
+    frames = _turn_frames(ws, 3)
+    assert [frame["type"] for frame in frames] == ["chat", "chat_done"]
+    assert "unknown" in frames[0]["message"].lower()
+    assert frames[0]["usage_meta"] == frames[1]["usage_meta"]
+    meta = frames[0]["usage_meta"]
+    assert meta["hosted_attempt_state"] == "uncertain"
+    assert meta["hosted_response_success"] is False
+    assert "unknown" in meta["summary"]
+    assert "cost_nanos" not in meta
+    assert "estimated_cost_usd" not in meta
+    assert state.sends == state.dns_calls == []
+
+
+def test_normal_websocket_withholds_incomplete_reply_but_shows_settled_modeled_usage(
+    conversation_pilot, monkeypatch,
+):
+    state = conversation_pilot
+    _install_fictional_news_context(monkeypatch)
+
+    def incomplete_response(**_kwargs):
+        data = {
+            "model": PROPOSED_MODEL, "service_tier": "default", "status": "incomplete",
+            "error": None, "incomplete_details": {"reason": "max_output_tokens"},
+            "output_text": "Unusable partial answer",
+            "usage": {"input_tokens": 40, "output_tokens": 12, "total_tokens": 52},
+        }
+        return SimpleNamespace(
+            status_code=200, content=b"{}", text="{}", is_redirect=False,
+            is_permanent_redirect=False, raise_for_status=lambda: None, json=lambda: data,
+        )
+
+    monkeypatch.setattr(
+        state.pilot._mediator, "_session_factory",
+        lambda: SimpleNamespace(request=incomplete_response),
+    )
+    ws = _run_normal_science_turn()
+
+    frames = _turn_frames(ws, 3)
+    assert [frame["type"] for frame in frames] == ["chat", "chat_done"]
+    assert "did not complete" in frames[0]["message"]
+    assert "Unusable partial answer" not in json.dumps(ws.sent_messages)
+    assert frames[0]["usage_meta"] == frames[1]["usage_meta"]
+    meta = frames[0]["usage_meta"]
+    assert meta["hosted_attempt_state"] == "settled"
+    assert meta["hosted_response_success"] is False
+    assert meta["cost_nanos"] == 84_000
+    assert "failed after accounting" in meta["summary"]
+    assert "not a provider billing receipt" in meta["summary"]
