@@ -30,6 +30,7 @@ from src.providers.synthetic_hosted_pilot import (
 )
 from src.settings.runtime_settings_store import RuntimeSettingsStore
 from src.usage.provider_usage_store import ProviderUsageStore
+from src.websocket.session_handler import _offline_hosted_usage_meta
 from tests.phase45._synthetic_credential_protector import SyntheticCredentialProtector
 from tests.phase45._websocket_test_helpers import _chat_messages, _ScriptedWebSocket
 
@@ -352,3 +353,10 @@ def test_normal_websocket_withholds_incomplete_reply_but_shows_settled_modeled_u
     assert meta["cost_nanos"] == 84_000
     assert "failed after accounting" in meta["summary"]
     assert "not a provider billing receipt" in meta["summary"]
+
+
+def test_missing_settlement_cost_cannot_be_presented_as_completed():
+    meta = _offline_hosted_usage_meta("settled", None, success=True)
+    assert meta["hosted_attempt_state"] == "uncertain"
+    assert meta["hosted_response_success"] is False
+    assert "cost_nanos" not in meta

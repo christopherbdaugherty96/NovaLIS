@@ -233,6 +233,8 @@ def _offline_hosted_conversation_fixture(
 def _offline_hosted_usage_meta(state: Any, cost_nanos: Any, *, success: bool) -> dict[str, Any]:
     """Describe mocked pilot accounting without presenting it as a provider charge."""
     outcome = state if type(state) is str and state in {"settled", "denied", "uncertain"} else "uncertain"
+    if outcome == "settled" and (type(cost_nanos) is not int or cost_nanos < 0):
+        outcome = "uncertain"
     meta: dict[str, Any] = {
         "route": "offline_hosted_pilot",
         "route_label": "Offline hosted simulation",
@@ -240,7 +242,7 @@ def _offline_hosted_usage_meta(state: Any, cost_nanos: Any, *, success: bool) ->
         "hosted_attempt_state": outcome,
         "hosted_response_success": bool(success) if outcome == "settled" else False,
     }
-    if outcome == "settled" and type(cost_nanos) is int and cost_nanos >= 0:
+    if outcome == "settled":
         dollars, nanos = divmod(cost_nanos, 1_000_000_000)
         meta["cost_nanos"] = cost_nanos
         verdict = "completed" if success else "failed after accounting"
