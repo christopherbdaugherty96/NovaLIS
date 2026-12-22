@@ -8,7 +8,6 @@ import logging
 import os
 import re
 from contextlib import contextmanager
-from copy import deepcopy
 from dataclasses import dataclass
 from threading import Lock
 from weakref import WeakSet
@@ -159,23 +158,6 @@ def _fictional_contract(fixture, previous) -> str:
     }, sort_keys=True, allow_nan=False)
 
 
-class _FictionalMediator(OfflineNetworkMediator):
-    """Authorize and send the same private snapshot even if the caller replaces or edits its dict."""
-
-    def request(self, capability_id, method, url, *, disclosure_classifier, **kwargs):
-        kwargs = deepcopy(kwargs)
-
-        def classify(facts):
-            if method != "POST" or url != OpenAIResponsesLane.API_URL or kwargs.get("follow_redirects") is not False:
-                return None
-            return disclosure_classifier(facts, kwargs)
-
-        try:
-            return super().request(capability_id, method, url, disclosure_classifier=classify, **kwargs)
-        except LedgerWriteFailed as exc:
-            raise NetworkMediatorError("Offline transport receipt unavailable.") from exc
-
-
 @dataclass(frozen=True, repr=False, eq=False)
 class _Answer:
     session_id: str
@@ -260,7 +242,8 @@ def prepare_offline_conversation_pilot(
         purpose=CONVERSATION_PURPOSE,
         version="offline-fictional-conversation-v2",
     )
-    mediator = _FictionalMediator(
+    mediator = OfflineNetworkMediator(
+        bind_request_snapshot=True,
         session_factory=mock_session_factory, resolve_host=mock_resolve_host,
         disclosure_policy=policy, disclosure_evidence_sink=evidence_sink,
     )
@@ -338,7 +321,7 @@ class SyntheticHostedPilot:
         if offline_conversation_pilot and (
             live_transport or not proposed_contract or fixtures is not CONVERSATION_FIXTURES
             or caller != CONVERSATION_CALLER or purpose != CONVERSATION_PURPOSE
-            or type(mediator) is not _FictionalMediator
+            or type(mediator) is not OfflineNetworkMediator or not mediator.bind_request_snapshot
         ):
             raise TypeError("Fictional conversation pilot requires its exact offline contract.")
         if fixtures is not None and not offline_conversation_pilot:
@@ -441,11 +424,13 @@ class SyntheticHostedPilot:
             except (CredentialStorageUnavailable, OSError):
                 return False
 
-        def classify(facts, actual=None):
+        def classify(facts, matches=None):
             if self.is_offline_conversation_pilot and (
-                actual is None or actual["request_id"] != attempt or actual["session_id"] != session_id
-                or actual.get("params") is not None or actual["headers"] != _pilot_headers(SYNTHETIC_KEY)
-                or json.dumps(actual["json_payload"], sort_keys=True, allow_nan=False) != approved_payload
+                matches is None or not matches(
+                    capability_id=OpenAIResponsesLane.CAPABILITY_ID, method="POST", url=OpenAIResponsesLane.API_URL,
+                    follow_redirects=False, as_json=True, timeout=30, request_id=attempt, session_id=session_id,
+                    params=None, headers=_pilot_headers(SYNTHETIC_KEY), json_payload=json.loads(approved_payload),
+                )
             ):
                 return None
             if (
@@ -499,7 +484,9 @@ class SyntheticHostedPilot:
                 structured_data={"hosted_attempt_state": "denied", "cost_nanos": 0},
                 request_id=request.request_id,
             )
-        except (NetworkMediatorError, OSError):
+        except (NetworkMediatorError, OSError, LedgerWriteFailed) as exc:
+            if isinstance(exc, LedgerWriteFailed) and not self.is_offline_conversation_pilot:
+                raise
             self._suspend_on_uncertainty()
             return ActionResult.failure(
                 "Hosted outcome and cost are unknown. Budget remains reserved.",

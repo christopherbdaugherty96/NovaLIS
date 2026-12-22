@@ -18,7 +18,7 @@ from src.connections.connections_store import ConnectionsStore
 from src.governor.disclosure_policy import JsonlDisclosureEvidenceSink, VerifiedLocalEvidenceTarget
 from src.governor.exceptions import LedgerWriteFailed, NetworkMediatorError
 from src.governor.governor_mediator import GovernorMediator
-from src.governor.network_mediator import OfflineNetworkMediator
+from src.governor.network_mediator import NetworkMediator, OfflineNetworkMediator
 from src.ledger.writer import LedgerWriter
 from src.providers import synthetic_hosted_pilot
 from src.providers.synthetic_hosted_pilot import (
@@ -375,6 +375,45 @@ def test_degraded_completion_preserves_settlement_but_prevents_replay(conversati
     assert [entry["settled"] for entry in _attempts(state).values()] == [84_000]
 
 
+@pytest.mark.parametrize("failure_on", [1, 2])
+def test_missing_initial_receipt_denies_before_reservation(conversation_pilot, monkeypatch, failure_on):
+    state = conversation_pilot
+    log = state.governor.ledger.log_event
+    reserve = Mock(wraps=state.usage.reserve_pilot_attempt)
+    monkeypatch.setattr(state.usage, "reserve_pilot_attempt", reserve)
+
+    def fail_attempt(event, metadata):
+        if event == "ACTION_ATTEMPTED" and metadata.get("capability_id") == 62 and len(state.sends) == failure_on - 1:
+            raise LedgerWriteFailed("Mock initial receipt unavailable.")
+        return log(event, metadata)
+
+    monkeypatch.setattr(state.governor.ledger, "log_event", fail_attempt)
+    ws = _run_normal_science_turn(_chat(4), _chat(5))
+    denied = _assert_outcome(ws, 2 + failure_on, "denied", False, 0)
+    assert "receipt" in denied["message"].lower()
+    _assert_outcome(ws, 3 + failure_on, "denied", False, 0)
+    assert reserve.call_count == len(state.sends) == len(state.dns_calls) == failure_on - 1
+    assert [entry["settled"] for entry in _attempts(state).values()] == [84_000] * (failure_on - 1)
+
+
+def test_unclassified_failure_after_dispatch_stays_uncertain(conversation_pilot, monkeypatch):
+    state = conversation_pilot
+    execute = state.governor._execute
+
+    def fail_after_dispatch(req, **kwargs):
+        result = execute(req, **kwargs)
+        if req.hosted_turn:
+            raise LedgerWriteFailed("Executor result unavailable.")
+        return result
+
+    monkeypatch.setattr(state.governor, "_execute", fail_after_dispatch)
+    ws = _run_normal_science_turn(_chat(4))
+    _assert_outcome(ws, 3, "uncertain", False, None)
+    _assert_outcome(ws, 4, "denied", False, 0)
+    assert len(state.sends) == 1
+    assert [entry["settled"] for entry in _attempts(state).values()] == [84_000]
+
+
 def test_guard_rewrite_cannot_be_replayed_as_the_original_answer(conversation_pilot, monkeypatch):
     state = conversation_pilot
 
@@ -674,6 +713,86 @@ def test_exact_return_contract_before_reservation_and_at_disclosure(
         assert pending == [300_288_000] and decisions == ["allow", "unknown"]
         assert "reserved" in denied["message"]
     _assert_redacted_receipts(state)
+
+
+def test_authorized_transport_sends_private_snapshot_after_disclosure(conversation_pilot, monkeypatch):
+    state = conversation_pilot
+    mediator = state.pilot._mediator
+    assert type(mediator).request is NetworkMediator.request
+    request = mediator.request
+    resolve = mediator._offline_resolve_host
+    caller = {}
+
+    def keep_references(*args, **kwargs):
+        caller.update(kwargs)
+        return request(*args, **kwargs)
+
+    def mutate_after_admission(*args, **kwargs):
+        if len(state.sends) == 1:
+            caller["json_payload"]["input"][3]["content"] = "Changed after approval"
+            caller["headers"]["Authorization"] = "Changed after approval"
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(mediator, "request", keep_references)
+    monkeypatch.setattr(mediator, "_offline_resolve_host", mutate_after_admission)
+    ws = _run_normal_science_turn(_chat(4))
+    answer = _assert_outcome(ws, 3, "settled", True, 84_000)["message"]
+    _assert_outcome(ws, 4, "settled", True, 84_000)
+    assert caller["json_payload"]["input"][3]["content"] == "Changed after approval"
+    assert caller["headers"]["Authorization"] == "Changed after approval"
+    assert state.sends == _expected_payloads(answer)
+    assert len(state.dns_calls) == 2
+    _assert_redacted_receipts(state)
+
+
+@pytest.mark.parametrize("field", [
+    "method", "url", "follow_redirects", "headers", "params", "session_id", "request_id", "timeout", "as_json",
+])
+def test_altered_transport_envelope_is_denied_before_mock_io(conversation_pilot, monkeypatch, field):
+    state = conversation_pilot
+    request = state.pilot._mediator.request
+
+    def substitute(capability, method, url, **kwargs):
+        if state.sends:
+            if field == "method":
+                method = "post"
+            elif field == "url":
+                url = url + "?extra=1"
+            elif field == "headers":
+                kwargs["headers"] = {**kwargs["headers"], "Authorization": "Bearer synthetic-replacement"}
+            elif field == "params":
+                kwargs["params"] = {}
+            elif field == "follow_redirects":
+                kwargs[field] = True
+            elif field == "timeout":
+                kwargs[field] = 31
+            elif field == "as_json":
+                kwargs[field] = False
+            else:
+                kwargs[field] = "wrong-correlation"
+        return request(capability, method, url, **kwargs)
+
+    monkeypatch.setattr(state.pilot._mediator, "request", substitute)
+    ws = _run_normal_science_turn(_chat(4), _chat(5))
+    _assert_outcome(ws, 3, "settled", True, 84_000)
+    _assert_outcome(ws, 4, "denied", False, 0)
+    _assert_outcome(ws, 5, "denied", False, 0)
+    assert len(state.sends) == len(state.dns_calls) == 1
+    attempts = _attempts(state).values()
+    assert [a["settled"] for a in attempts if "settled" in a] == [84_000]
+    assert [a["reserved"] for a in attempts if "settled" not in a] == [300_288_000]
+    assert [json.loads(row)["decision"] for row in state.evidence_path.read_text().splitlines()] == ["allow", "unknown"]
+
+
+def test_unbound_snapshot_denies_disclosure(conversation_pilot, monkeypatch):
+    state = conversation_pilot
+    monkeypatch.setattr(state.pilot._mediator, "bind_request_snapshot", False)
+    ws = _run_normal_science_turn(_chat(4))
+    _assert_outcome(ws, 3, "denied", False, 0)
+    _assert_outcome(ws, 4, "denied", False, 0)
+    assert state.sends == state.dns_calls == []
+    attempt, = _attempts(state).values()
+    assert "settled" not in attempt and attempt["reserved"] == 300_288_000
 
 
 def test_untrusted_history_cannot_become_actions_or_saved_memory(conversation_pilot, monkeypatch):
