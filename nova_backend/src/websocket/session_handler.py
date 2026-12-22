@@ -64,7 +64,7 @@ from src.usage.provider_usage_store import _estimate_tokens
 from src.utils.local_request_guard import describe_websocket_rebinding_violation
 from src.websocket.execution_receipts import ExecutionReceipt, neutralize_model_receipt_text
 from src.websocket.intent_patterns import is_memory_topic_reply, relative_calendar_day
-from src.websocket.turn_abandon import mark_turn_abandoned
+from src.websocket.turn_abandon import is_turn_abandoned, mark_turn_abandoned
 
 _HEADLINE_SUMMARY_RE = re.compile(
     r"\b(?:summari[sz]e|summary).{0,50}\b(?:all\s+)?(?:headlines?|news)\b"
@@ -179,6 +179,7 @@ def _offline_hosted_conversation_fixture(
     text: str,
     session_state: dict[str, Any],
     session_context: list[dict[str, Any]],
+    previous,
 ) -> str:
     """Select only a server-owned fictional pilot turn from verified session facts."""
     from src.providers.synthetic_hosted_pilot import (
@@ -212,21 +213,19 @@ def _offline_hosted_conversation_fixture(
     if (
         text == CONVERSATION_SCIENCE_PROMPT
         and user_turns == [CONVERSATION_STORY_PROMPT]
-        and not session_state.get("_fictional_hosted_science_done")
+        and previous is None
     ):
         return "fictional_science"
     if (
         text == CONVERSATION_RETURN_PROMPT
         and user_turns == [CONVERSATION_STORY_PROMPT, CONVERSATION_SCIENCE_PROMPT]
-        and session_state.get("_fictional_hosted_science_done")
+        and previous is not None and previous.answer is not None
+        and session_context[-2:] == [
+            {"role": "user", "content": CONVERSATION_SCIENCE_PROMPT},
+            {"role": "nova_result", "content": previous.answer.text},
+        ]
     ):
-        science_recorded = any(
-            session_context[index].get("role") == "user"
-            and session_context[index].get("content") == CONVERSATION_SCIENCE_PROMPT
-            and session_context[index + 1].get("role") == "nova_result"
-            for index in range(len(session_context) - 1)
-        )
-        return "fictional_story_return" if science_recorded else ""
+        return "fictional_story_return"
     return ""
 
 
@@ -1502,6 +1501,7 @@ async def run_websocket_session(
         speakable_message: str | None = None,
         tone_domain: str | None = None,
         usage_meta: dict[str, Any] | None = None,
+        model_origin: bool = False,
     ) -> None:
         clean_message = str(message or "")
         remembered = str(remembered_response if remembered_response is not None else clean_message)
@@ -1513,6 +1513,7 @@ async def run_websocket_session(
             suggested_actions=suggested_actions,
             tone_domain=tone_domain,
             usage_meta=usage_meta,
+            **({"model_origin": True, "apply_personality": False} if model_origin else {}),
         )
         await send_chat_done(ws, usage_meta=usage_meta)
         _maybe_auto_speak_for_voice_turn(
@@ -1941,6 +1942,7 @@ async def run_websocket_session(
                 except Exception:
                     pass
         pilot = getattr(governor, "synthetic_hosted_pilot", None)
+        pending_replay = None  # Connection-local only, never copied into durable or shared state.
         if pilot is not None and pilot.profile_allows_pilot():
             await ws_send(ws, {"type": "synthetic_hosted_ready"})
         while True:
@@ -1971,6 +1973,8 @@ async def run_websocket_session(
                 except Exception:
                     pass
                 break
+            # Every intervening frame, including a recap or abandonment, breaks adjacency.
+            previous_replay, pending_replay = pending_replay, None
             raw_bytes = raw.encode("utf-8")
             if len(raw_bytes) > WS_INPUT_MAX_BYTES:
                 log.warning("WebSocket input rejected: %d bytes exceeds limit %d", len(raw_bytes), WS_INPUT_MAX_BYTES)
@@ -1995,6 +1999,7 @@ async def run_websocket_session(
                 invocation_source = "voice" if channel == "voice" else "text"
 
             if msg_type == "ping":
+                pending_replay = previous_replay
                 # Lightweight client keepalive. Simply receiving it (above) has already
                 # reset the idle-timeout window, which is the whole point: a quietly-open
                 # dashboard must not be force-closed every idle-timeout and then re-run its
@@ -2168,19 +2173,30 @@ async def run_websocket_session(
                 )
 
                 if raw_text in {CONVERSATION_SCIENCE_PROMPT, CONVERSATION_RETURN_PROMPT}:
+                    # "Save that" must select neither the pilot text nor a stale earlier story.
+                    session_state["last_response"] = ""
                     fixture = _offline_hosted_conversation_fixture(
-                        raw_text, session_state, session_context,
+                        raw_text, session_state, session_context, previous_replay,
                     )
                     result = None
-                    if fixture and current_activity_origin == ActivityOrigin.USER_ACTION.value:
+                    if (
+                        fixture and current_activity_origin == ActivityOrigin.USER_ACTION.value
+                        and governor.synthetic_hosted_pilot is pilot and msg.get("channel", "text") == "text"
+                        and msg.get("invocation_source", "text") in ("text", "ui")
+                        and not is_turn_abandoned(session_state, incoming_turn_id)
+                    ):
                         try:
-                            result = await asyncio.to_thread(
-                                GovernorMediator.invoke_synthetic_hosted_turn,
-                                governor, fixture,
-                                session_id=session_id,
-                                turn_id=incoming_turn_id,
-                                activity_origin=ActivityOrigin.USER_ACTION.value,
-                            )
+                            with pilot.conversation_turn(
+                                session_id, incoming_turn_id, fixture, previous_replay,
+                            ) as turn:
+                                if turn is not None:
+                                    result = await asyncio.to_thread(
+                                        GovernorMediator.invoke_synthetic_hosted_turn,
+                                        governor, fixture,
+                                        session_id=session_id,
+                                        turn_id=incoming_turn_id,
+                                        activity_origin=ActivityOrigin.USER_ACTION.value,
+                                    )
                         except MaintenanceActiveError:
                             pass
                     if result is None:
@@ -2190,21 +2206,25 @@ async def run_websocket_session(
                             usage_meta=_offline_hosted_usage_meta("denied", 0, success=False),
                         )
                         continue
-                    details = dict(result.structured_data or {})
-                    message = (
-                        guard_general_chat_action_claim(details.get("advisory_text") or result.message)
-                        if result.success
-                        else result.message
+                    details = result.structured_data
+                    success = (
+                        turn.answer is not None and turn.answer.matches(result)
+                        and guard_general_chat_action_claim(turn.answer.text) == turn.answer.text
                     )
-                    if result.success and fixture == "fictional_science":
-                        session_state["_fictional_hosted_science_done"] = True
+                    message = result.message
+                    if success:
+                        message = turn.answer.text
+                    elif result.success:
+                        message = "Simulated answer withheld. The answer or its audit receipt could not be verified."
                     await _complete_immediate_turn(
-                        message, tone_domain="daily",
+                        message, tone_domain="daily", remember_response=False, model_origin=success,
                         usage_meta=_offline_hosted_usage_meta(
                             details.get("hosted_attempt_state"),
-                            details.get("cost_nanos"), success=bool(result.success),
+                            details.get("cost_nanos"), success=success,
                         ),
                     )
+                    if success and fixture == "fictional_science":
+                        pending_replay = turn
                     continue
 
             previous_source = None
