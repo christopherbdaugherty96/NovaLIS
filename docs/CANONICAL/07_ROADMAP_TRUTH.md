@@ -1,29 +1,18 @@
 # 07 — Roadmap Truth
 
-**Status: current ordering summary.**
+Use the [active checkpoint](../../.agent_context/current_priority.md#active-checkpoint) for the current assignment.
+Dated records below preserve evidence and constraints. They do not start work.
 
-This file does not redesign Nova's roadmap. It records the current owner operating sequence and
-keeps earlier checkpoints as historical provenance.
+## Standing owner operating sequence — 2026-10-27
 
-## Current bounded engineering scope — 2026-12-19
-
-The owner approved fictional, default-off offline preparation for a hosted
-conversation pilot. Live API testing remains separately gated; the $0.61 ceiling,
-two-attempt restriction, and all existing HOLDs are unchanged. See the
-[pilot decision](../decisions/2026-12-19-hosted-conversation-pilot.md). The November
-local-model sequence below remains historical evidence and is deferred during
-this approved pilot work.
-
-## Current owner operating sequence — 2026-10-27
-
-### Active amendment — 2026-11-18
+### Product evidence amendment — 2026-11-18
 
 The owner approved parallel safe-local-operation and product-evidence tracks. Bounded,
 non-authorizing conversational evaluation no longer waits for complete release
 certification. Full required Data-Out, Windows locality, installer, executable identity,
 and consolidated acceptance remain mandatory before external distribution.
 
-Immediate order:
+Evaluation order when resumed:
 
 ```text
 low-overhead lightweight five-turn acceptance
@@ -123,7 +112,7 @@ current work order. Permanent truth boundaries remain in force.
 
 ## Ordering authority
 
-- The owner operating sequence above (`OWNER_OPERATING_SEQUENCE_2026_10_27`) is the current work order.
+- The owner operating sequence above (`OWNER_OPERATING_SEQUENCE_2026_10_27`) governs sequencing within the active scope.
 - [`../future/NOVA_MASTER_ROADMAP_2026-07-05.md`](../future/NOVA_MASTER_ROADMAP_2026-07-05.md) is retained as long-term architecture history; it does not order current work.
 - Issue #343 is the historical detailed stabilization checkpoint/order.
 - Lane-specific lock/spec documents remain scope authority for their lane.

@@ -1,11 +1,7 @@
 # Nova Canonical Truth — Index
 
-Last reconciled: 2026-11-18. Current scope note: 2026-12-19.
-
-The [December 19 offline hosted conversation pilot decision](../decisions/2026-12-19-hosted-conversation-pilot.md)
-is the current bounded engineering scope. It preserves all live-provider and release
-HOLDs. The November product-evidence amendment below remains the preceding operating
-direction and evidence context.
+Use the [active checkpoint](../../.agent_context/current_priority.md#active-checkpoint) for the current assignment.
+Dated records below preserve evidence and constraints. They do not start work.
 
 This folder is a thin **navigation and reconciliation layer**. It does not create runtime facts. Each canonical file summarizes one kind of truth and points to the implementation, generated artifact, proof, or maintained status surface that supports it.
 
@@ -18,7 +14,7 @@ Use the source appropriate to the claim:
 1. **Implementation:** running code in `nova_backend/` determines what behavior is implemented.
 2. **Automated/recorded evidence:** tests, proof packets, and live-verification artifacts are evidence for the revision, environment, and scope they actually exercised.
 3. **Mechanically generated runtime claims:** `docs/current_runtime/` — authoritative only for the properties each generator actually measures.
-4. **Current ordering / operational interpretation:** the owner operating sequence (`OWNER_OPERATING_SEQUENCE_2026_10_27`) mirrored on the current canonical/status/priority documents.
+4. **Assignment:** the checkpoint above within the owner operating sequence and applicable amendments.
 5. **Design / strategy / future / archive:** intent, constraints, and history; never proof of current implementation or authority.
 
 Generated documents can become incomplete or misleading when their generators have incomplete coverage. A generated PASS must not be expanded into a claim the generator did not test.
@@ -26,8 +22,7 @@ Generated documents can become incomplete or misleading when their generators ha
 ## Current development interpretation — owner operating sequence (2026-10-27)
 
 The [2026-11-18 Product-Evidence Operating Amendment](../decisions/2026-11-18-product-evidence-operating-amendment.md)
-is current where it modifies ordering: safe, isolated product evaluation may proceed while
-release certification remains open. It grants no provider, capability, execution, or
+permits isolated evaluation ahead of release certification when that work is active. It grants no provider, capability, execution, or
 distribution authority. The release security gate remains mandatory.
 
 ```text
@@ -307,5 +302,5 @@ current HEAD != immutable validated baseline
 - [`../INDEX.md`](../INDEX.md) — goal-based router into the docs set.
 - [`../../REPO_MAP.md`](../../REPO_MAP.md) — engineering navigation.
 - [`../FULL_DOCUMENTATION_MAP.md`](../FULL_DOCUMENTATION_MAP.md) — deep discoverability map.
-- [`../status/DAILY_COMMAND_CENTER.md`](../status/DAILY_COMMAND_CENTER.md) — current operational surface.
+- [`../status/DAILY_COMMAND_CENTER.md`](../status/DAILY_COMMAND_CENTER.md) — dated operational record.
 - [`../../AGENTS.md`](../../AGENTS.md) — agent entry point.
