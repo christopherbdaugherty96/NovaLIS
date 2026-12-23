@@ -5,6 +5,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from http.client import HTTPConnection
 from pathlib import Path
 
@@ -17,12 +18,16 @@ import pytest
     reason="requires disposable GitHub-hosted Windows",
 )
 def test_installed_backend_start_reuse_stop_and_restart(tmp_path):
+    # Windows can reset ProgramFiles on child creation. Use a unique temporary
+    # directory under the real installation root on the disposable runner.
+    with tempfile.TemporaryDirectory(prefix="Nova-test-", dir=os.environ["ProgramFiles"]) as folder:
+        _exercise_launcher(Path(folder), tmp_path / "LocalAppData")
+
+
+def _exercise_launcher(root, local):
     from websockets.sync.client import connect
 
     source = Path(__file__).resolve().parents[3]
-    programs = tmp_path / "Program Files"
-    root = programs / "Nova"
-    local = tmp_path / "LocalAppData"
     pid_path = local / "Nova" / "logs" / "nova_backend.pid"
     for tree in ("scripts", "nova_backend/src", "nova_backend/static"):
         shutil.copytree(
@@ -41,7 +46,6 @@ def test_installed_backend_start_reuse_stop_and_restart(tmp_path):
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NOVA_", "OLLAMA_", "PYTHON"))}
     env.update({
-        "PROGRAMFILES": str(programs),
         "LOCALAPPDATA": str(local),
         "NOVA_HOST": "127.0.0.1",
         "NOVA_PORT": str(port),
@@ -70,7 +74,8 @@ def test_installed_backend_start_reuse_stop_and_restart(tmp_path):
 
     for _ in range(2):
         try:
-            run(start)
+            output = run(start)
+            assert pid_path.is_file(), output
             backend = psutil.Process(int(pid_path.read_text()))
             assert "src.brain_server:app" in backend.cmdline()
             assert not (root / "scripts" / "pids").exists()
@@ -91,6 +96,17 @@ def test_installed_backend_start_reuse_stop_and_restart(tmp_path):
             ) as ws:
                 assert json.loads(ws.recv(timeout=10))["type"] == "chat"
                 assert json.loads(ws.recv(timeout=10))["type"] == "chat_done"
+                ws.send(json.dumps({"type": "chat", "text": "138 plus 17"}))
+                replies = []
+                for _ in range(12):
+                    frame = json.loads(ws.recv(timeout=10))
+                    if frame["type"] == "chat":
+                        replies.append(frame["message"])
+                    if frame["type"] == "chat_done":
+                        break
+                else:
+                    pytest.fail("Local arithmetic turn did not complete")
+                assert replies == ["155."]
             assert backend.is_running()
         finally:
             run(stop)

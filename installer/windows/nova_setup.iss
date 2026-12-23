@@ -148,7 +148,8 @@ begin
                 'The first launch can take up to 90 seconds while local services start.' + #13#10 +
                 'If the browser does not open or Nova closes, check:' + #13#10 +
                 ExpandConstant('{app}\bootstrap.log') + #13#10 +
-                ExpandConstant('{app}\scripts\pids\nova.log'),
+                'For Program Files, see %LOCALAPPDATA%\Nova\logs\nova.log' + #13#10 +
+                'For other install folders, see ' + ExpandConstant('{app}\scripts\pids\nova.log'),
                 mbConfirmation, MB_YESNO) = IDYES then
       begin
         Exec(VenvPython, '"' + ExpandConstant('{app}\scripts\start_daemon.py') + '"',

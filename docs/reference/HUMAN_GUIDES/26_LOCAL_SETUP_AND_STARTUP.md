@@ -163,7 +163,7 @@ Use:
 Both scripts:
 - start the backend
 - wait for `/phase-status`
-- write logs to `scripts/pids/`
+- write backend logs to the locations below
 - open the dashboard URL when possible
 
 ## Stopping Nova
@@ -178,14 +178,17 @@ Use:
 
 ## Logs And PID Files
 
-Runtime logs and PID state live under:
-- `scripts/pids/`
+The Windows launcher writes `nova.log` and `nova_backend.pid` together.
 
-The main files are:
-- `nova_backend.out.log`
-- `nova_backend.err.log`
-- `nova_backend.pid`
-- `nova.log` when started through `scripts/start_daemon.py`
+- For an installation under Program Files, look in `%LOCALAPPDATA%\Nova\logs\`.
+- If you set `NOVA_RUNTIME_DIR`, look in `%NOVA_RUNTIME_DIR%\logs\` instead.
+- Other Windows checkouts use `scripts/pids/`.
+
+Windows launcher exit code 2 means the backend is ready but the browser handoff
+failed or could not be confirmed. Open the displayed local URL to check the dashboard.
+
+The shell scripts use `scripts/pids/` for `nova_backend.out.log`,
+`nova_backend.err.log` and `nova_backend.pid`.
 
 For installed Windows builds, also check:
 - `%LOCALAPPDATA%\Nova\data\ledger.jsonl`
