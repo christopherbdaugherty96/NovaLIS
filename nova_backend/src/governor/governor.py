@@ -416,10 +416,16 @@ class Governor:
                 },
             )
         except Exception:
+            # Only this pre-dispatch failure proves no pilot reservation could have begun.
+            offline_turn = hosted_turn is not None and getattr(
+                self.synthetic_hosted_pilot, "is_offline_conversation_pilot", False,
+            ) is True
             return self._normalize_action_result(
                 ActionResult.failure(
-                    "I couldn't do that right now.",
+                    "Simulation denied. The initial audit receipt could not be recorded."
+                    if offline_turn else "I couldn't do that right now.",
                     request_id=req.request_id,
+                    structured_data={"hosted_attempt_state": "denied", "cost_nanos": 0} if offline_turn else None,
                 ),
                 capability_id=capability_id,
                 request_id=req.request_id,

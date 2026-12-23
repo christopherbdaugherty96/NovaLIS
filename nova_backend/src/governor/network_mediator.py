@@ -320,6 +320,18 @@ class NetworkMediator:
 
         self._check_rate_limit(capability_id)
 
+        if isinstance(self, OfflineNetworkMediator) and self.bind_request_snapshot:
+            from copy import deepcopy
+
+            # Keep a private send copy across disclosure, DNS and the mock HTTP call.
+            headers, params, json_payload = deepcopy((headers, params, json_payload))
+            disclosure_classifier = self._bind_snapshot(
+                disclosure_classifier, capability_id=capability_id, method=method, url=url,
+                follow_redirects=follow_redirects, as_json=as_json, timeout=timeout,
+                request_id=request_id, session_id=session_id, headers=headers, params=params,
+                json_payload=json_payload,
+            )
+
         # 2) Data-Out admission precedes URL validation, DNS, client creation,
         # and every exact redirect hop.
         self._authorize_disclosure(
@@ -594,12 +606,29 @@ class NetworkMediator:
 class OfflineNetworkMediator(NetworkMediator):
     """Exercise real admission and evidence with explicit synthetic I/O adapters."""
 
-    def __init__(self, *, session_factory, resolve_host, **kwargs):
+    def __init__(self, *, session_factory, resolve_host, bind_request_snapshot: bool = False, **kwargs):
         if not callable(session_factory) or not callable(resolve_host):
             raise TypeError("Offline network mediation requires both synthetic I/O adapters.")
         super().__init__(**kwargs)
         self._session_factory = session_factory
         self._offline_resolve_host = resolve_host
+        self.bind_request_snapshot = bind_request_snapshot is True
+
+    @staticmethod
+    def _bind_snapshot(classifier, **request) -> HttpDisclosureClassifier:
+        import json
+
+        # The offline classifier may compare its approved values, but never receives
+        # the transport's raw headers or body. Data-Out facts stay value-free.
+        def matches(**approved):
+            return json.dumps(request, sort_keys=True, allow_nan=False) == json.dumps(
+                approved, sort_keys=True, allow_nan=False,
+            )
+
+        def classify(facts):
+            return classifier(facts, matches) if classifier is not None else None
+
+        return classify
 
     def _new_session(self):
         return self._session_factory()

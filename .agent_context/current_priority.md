@@ -2,10 +2,10 @@
 
 ## Active checkpoint
 
-- **Only task** — reduce and validate Codex context use on [PR #574](https://github.com/christopherbdaugherty96/NovaLIS/pull/574), branch `codex/shorten-agent-reading-3fd09dd6`.
-- **Resume** — check the latest head and checks. Review the instructions and status redirects, run `python scripts/check_operational_truth_consistency.py` and compare the same tasks against the base. See the PR for measurements and limitations.
-- **Exit** — efficiency changes validated and reviewed. The 60–80% target concerns avoidable input. Record actual usage separately when available.
-- **Paused** — PR #573, all Nova runtime work and unrelated development. Preserve existing work, security, approvals and HOLDs. No automatic restart or merge.
+- **Only task** — finish [PR #573](https://github.com/christopherbdaugherty96/NovaLIS/pull/573) on `codex/offline-bounded-answer-replay`. Token optimization is closed. Leave #572 in draft.
+- **Verify** — one settled same-session answer, interrupted replay, WebSocket teardown and accounting. Check push and PR runs on the latest head.
+- **Exit** — present merge readiness for owner approval. After merge, desktop reliability and matched runtime measurements come next.
+- **Limits** — offline fictional fixtures only. Preserve all HOLDs, approvals and spending controls. No live provider or new features.
 
 ## Standing decisions
 
