@@ -20,14 +20,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_source_shortcuts_use_documented_virtual_environment(tmp_path):
+@pytest.mark.parametrize("folders", [
+    (".venv",), ("venv",), ("venv", ".venv"), ("nova_backend/venv", "venv", ".venv"),
+])
+def test_source_shortcuts_use_documented_virtual_environment(tmp_path, folders):
     """A shortcut has no activated shell. Exercise both wrappers without PATH Python."""
     source = Path(__file__).resolve().parents[3]
     root = tmp_path / "Nova source"
     (root / "scripts").mkdir(parents=True)
-    venv = root / ".venv"
     subprocess.run(
-        [sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=30,
+        [sys.executable, "-m", "venv", "--without-pip", *(str(root / name) for name in folders)],
+        check=True, timeout=30,
     )
     env = {**os.environ, "PATH": str(Path(os.environ["SystemRoot"]) / "System32")}
     for action in ("start", "stop"):
@@ -35,8 +38,8 @@ def test_source_shortcuts_use_documented_virtual_environment(tmp_path):
         shutil.copy2(source / wrapper, root)
         (root / "scripts" / f"{action}_daemon.py").write_text(
             "import sys\nfrom pathlib import Path\n"
-            "assert Path(sys.prefix) == Path(__file__).parents[1] / '.venv'\n"
-            "print('called', *sys.argv[1:])\n"
+            "selected = Path(sys.prefix).relative_to(Path(__file__).parents[1])\n"
+            "print(selected.as_posix(), *sys.argv[1:])\n"
             "sys.exit(2)\n", encoding="utf-8",
         )
         result = subprocess.run(
@@ -44,7 +47,7 @@ def test_source_shortcuts_use_documented_virtual_environment(tmp_path):
             capture_output=True, text=True, timeout=15,
         )
         assert result.returncode == 2, (wrapper, result.stdout, result.stderr)
-        expected = "called --app-window" if action == "start" else "called"
+        expected = folders[0] + (" --app-window" if action == "start" else "")
         assert result.stdout.strip() == expected
 
 

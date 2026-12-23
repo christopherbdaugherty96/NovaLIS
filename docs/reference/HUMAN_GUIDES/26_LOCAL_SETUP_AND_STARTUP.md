@@ -111,9 +111,9 @@ If you prefer the repo startup scripts instead, note that they look first for:
 - `nova_backend\\venv\\Scripts\\python.exe` on Windows
 - `nova_backend/venv/bin/python` on macOS/Linux
 
-If that backend-local environment is missing, both Windows batch files try
-`.venv\Scripts\python.exe` in the project root before falling back to `python`
-on PATH. A shortcut can use the source environment without shell activation.
+If the backend-local environment is missing, both Windows batch files try
+the project root's `venv` from the quickstart, then `.venv` from this guide,
+then `python` on PATH. A shortcut needs no shell activation.
 The macOS/Linux scripts fall back to `python` or `python3` on PATH.
 
 ## Compatibility Requirements Path
