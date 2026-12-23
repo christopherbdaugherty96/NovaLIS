@@ -7,6 +7,9 @@ set "STOP_SCRIPT=%ROOT_DIR%scripts\stop_daemon.py"
 
 set "PYTHON_EXE=%BACKEND_DIR%\venv\Scripts\python.exe"
 if not exist "%PYTHON_EXE%" (
+  set "PYTHON_EXE=%ROOT_DIR%.venv\Scripts\python.exe"
+)
+if not exist "%PYTHON_EXE%" (
   set "PYTHON_EXE=python"
 )
 

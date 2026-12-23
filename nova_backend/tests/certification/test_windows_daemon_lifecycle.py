@@ -1,6 +1,7 @@
 """Exercise the installed launcher layout on a disposable Windows runner."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -52,6 +53,41 @@ def test_installed_backend_start_reuse_stop_and_restart(tmp_path):
     # directory under the real installation root on the disposable runner.
     with tempfile.TemporaryDirectory(prefix="Nova-test-", dir=os.environ["ProgramFiles"]) as folder:
         _exercise_launcher(Path(folder), tmp_path / "LocalAppData")
+
+
+def _check_dashboard(root, local, python, port, run):
+    # Capture the admitted URL in the launcher process without opening the
+    # runner's default browser. No changes to the launcher's admission path.
+    capture = """
+import runpy
+import sys
+from unittest.mock import patch
+
+sys.argv = [sys.argv[1], "--app-window"]
+with patch("webbrowser.open", return_value=True) as browser:
+    try:
+        runpy.run_path(sys.argv[0], run_name="__main__")
+    except SystemExit as result:
+        if result.code != 0:
+            raise
+    browser.assert_called_once()
+    print(browser.call_args.args[0])
+"""
+    url = run([python, "-c", capture, str(root / "scripts" / "start_daemon.py")]).splitlines()[-1]
+    assert re.fullmatch(rf"http://127\.0\.0\.1:{port}/\?launch=[0-9a-f]{{32}}", url)
+
+    # Only in this disposable Windows test. Use a fresh headless profile and
+    # keep traffic on loopback. The navigation buttons require real JS execution.
+    chrome = Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"
+    html = run([
+        str(chrome), "--headless", "--dump-dom", "--no-first-run", "--disable-sync",
+        "--disable-background-networking", "--disable-component-update",
+        "--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=127.0.0.1",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+        f"--user-data-dir={local / 'browser-test'}", url,
+    ])
+    assert 'id="chat-input"' in html
+    assert re.search(r'<button[^>]*class="primary-nav-btn[^"]*"[^>]*data-page="chat"', html)
 
 
 def _exercise_launcher(root, local):
@@ -113,6 +149,8 @@ def _exercise_launcher(root, local):
             assert not (root / "scripts" / "pids").exists()
             assert "Already running" in run(reuse)
             assert int(pid_path.read_text()) == backend.pid
+            if launch == batch:
+                _check_dashboard(root, local, start[0], port, run)
             for path in ("/phase-status", "/"):
                 http = HTTPConnection("127.0.0.1", port, timeout=10)
                 try:
