@@ -7,7 +7,7 @@ import json
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -355,6 +355,55 @@ def test_interruption_invalidates_return_before_second_reservation(conversation_
     _assert_outcome(first, 3, "settled", True, 84_000)
     _assert_outcome(ws, 5, "denied", False, 0)
     assert len(state.sends) == len(state.dns_calls) == len(_attempts(state)) == 1
+
+
+def test_cancelled_session_expires_replay_before_worker_pickup(conversation_pilot, monkeypatch):
+    """A to_thread worker can outlive its cancelled WebSocket task."""
+    state = conversation_pilot
+    invoke = GovernorMediator.invoke_synthetic_hosted_turn
+    release = Event()
+    late_results = []
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        waiting = asyncio.Event()
+
+        def delayed(governor, fixture, **kwargs):
+            if fixture != "fictional_story_return":
+                return invoke(governor, fixture, **kwargs)
+            loop.call_soon_threadsafe(waiting.set)
+            assert release.wait(10)
+            result = invoke(governor, fixture, **kwargs)
+            late_results.append(result)
+            return result
+
+        monkeypatch.setattr(GovernorMediator, "invoke_synthetic_hosted_turn", staticmethod(delayed))
+        ws = _ScriptedWebSocket([
+            _chat(1, "news"), _chat(2, CONVERSATION_STORY_PROMPT),
+            _chat(3, CONVERSATION_SCIENCE_PROMPT), _chat(4),
+        ])
+        session = asyncio.create_task(brain_server.websocket_endpoint(ws))
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=10)
+            assert state.pilot._turns
+            session.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(session, timeout=5)
+            assert not state.pilot._turns
+            _assert_outcome(ws, 3, "settled", True, 84_000)
+            assert not _turn_frames(ws, 4)
+        finally:
+            release.set()
+            session.cancel()
+            await asyncio.gather(session, return_exceptions=True)
+
+    # asyncio.run joins the delayed worker, so the following checks include late work.
+    asyncio.run(exercise())
+    assert len(late_results) == 1
+    assert late_results[0] is not None and not late_results[0].success
+    assert late_results[0].structured_data["hosted_attempt_state"] == "denied"
+    assert len(state.sends) == len(state.dns_calls) == len(_attempts(state)) == 1
+    assert [entry["settled"] for entry in _attempts(state).values()] == [84_000]
 
 
 def test_degraded_completion_preserves_settlement_but_prevents_replay(conversation_pilot, monkeypatch):

@@ -29,6 +29,35 @@ def _initialization_events(ledger):
     ]
 
 
+def test_immediate_disconnect_after_accept_finishes_without_portal_cancellation(session_ledger):
+    """Exercise the real route. Queue the disconnect in the same tick as accept."""
+    start_records = list(_ACTIVE_WS_SESSIONS)
+
+    async def exercise():
+        incoming = asyncio.Queue()
+        incoming.put_nowait({"type": "websocket.connect"})
+        sent = []
+
+        async def send(frame):
+            sent.append(frame["type"])
+            if frame["type"] == "websocket.accept":
+                incoming.put_nowait({"type": "websocket.disconnect", "code": 1000})
+
+        scope = {
+            "type": "websocket", "path": "/ws", "scheme": "ws", "query_string": b"",
+            "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 80),
+            "headers": [(b"host", b"localhost"), (b"origin", b"http://localhost")],
+        }
+        await asyncio.wait_for(brain_server.app(scope, incoming.get, send), timeout=5)
+        assert sent == ["websocket.accept"]
+        assert incoming.empty()
+
+    # Join any in-flight startup audit before inspecting the ledger or ending the fixture.
+    asyncio.run(exercise())
+    assert _ACTIVE_WS_SESSIONS == start_records
+    assert len(_initialization_events(session_ledger)) <= 1
+
+
 @pytest.mark.asyncio
 async def test_handshake_completes_while_cold_initialization_waits(monkeypatch, session_ledger):
     release = threading.Event()

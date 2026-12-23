@@ -73,8 +73,10 @@ def test_root_returns_200(client):
 def test_websocket_session_accepts_connection(client):
     """WebSocket /ws must accept a connection without erroring."""
     with client.websocket_connect("/ws") as ws:
-        # Connection established — that's the test
-        pass  # Clean disconnect is correct behavior
+        # Accept precedes the startup audit. Wait for application readiness before
+        # TestClient cancels its portal. Immediate disconnect is tested at ASGI level.
+        assert ws.receive_json()["type"] == "chat"
+        assert ws.receive_json()["type"] == "chat_done"
 
 
 def test_websocket_email_draft_intent_does_not_crash(client):

@@ -1,7 +1,7 @@
 """Structural runtime smoke proof for Nova.
 
 SCOPE — what this proves: the backend app imports, core HTTP routes and the /ws
-WebSocket accept connections, the capability registry loads, selected capability
+WebSocket complete startup, the capability registry loads, selected capability
 properties are present, the Governor refuses a confirm-risk capability without a
 confirmation flag and refuses an unknown capability, and model status is readable.
 
@@ -110,10 +110,13 @@ def main() -> int:
         with client.websocket_connect(
             "/ws",
             headers={"Host": "127.0.0.1", "Origin": "http://127.0.0.1"},
-        ):
-            return None
+        ) as ws:
+            # Closing on accept races TestClient cancellation against the startup audit.
+            for expected in ("chat", "chat_done"):
+                if ws.receive_json().get("type") != expected:
+                    raise AssertionError(f"Expected startup frame {expected}")
 
-    proof.check("websocket /ws accepts a connection", websocket_connects)
+    proof.check("websocket /ws accepts a connection and completes its greeting", websocket_connects)
 
     def load_registry():
         from src.governor.capability_registry import CapabilityRegistry
