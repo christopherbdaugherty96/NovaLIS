@@ -135,7 +135,7 @@ def test_ready_nova_reuses_existing_dashboard(monkeypatch):
     daemon = _load_start_daemon()
     handoffs = []
     monkeypatch.setattr(daemon, "probe_phase_status", lambda **_kwargs: True)
-    monkeypatch.setattr(daemon, "_open_dashboard", lambda **kwargs: handoffs.append(kwargs))
+    monkeypatch.setattr(daemon, "_open_dashboard", lambda **kwargs: handoffs.append(kwargs) or True)
 
     assert daemon.start_nova(app_window=True) == 0
     assert handoffs == [{"open_as_app": True}]
@@ -158,3 +158,47 @@ def test_free_port_reaches_admitted_startup(monkeypatch, tmp_path):
     assert daemon.start_nova(open_browser=False) == 1
     assert len(attempts) == 1
     assert attempts[0]["port"] == daemon.PORT
+
+
+def test_ready_backend_does_not_mask_rejected_handoff(monkeypatch):
+    daemon = _load_start_daemon()
+    monkeypatch.setattr(daemon, "_is_running", lambda: True)
+    monkeypatch.setattr(daemon, "_open_dashboard", lambda **kwargs: False)
+    assert daemon.start_nova() == 2
+    assert daemon.start_nova(open_browser=False) == 0
+
+
+def test_blocked_launcher_log_stops_before_any_launch(tmp_path, monkeypatch, capsys):
+    daemon = _load_start_daemon()
+    monkeypatch.setattr(daemon, "_is_running", lambda: False)
+    monkeypatch.setattr(daemon, "_port_listener", lambda: None)
+    monkeypatch.setattr(daemon, "PID_DIR", tmp_path)
+    (tmp_path / "nova.log").mkdir()
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("No process should be started")
+
+    monkeypatch.setattr(daemon, "_ensure_ollama", unexpected)
+    monkeypatch.setattr(daemon, "spawn_admitted_backend", unexpected)
+    assert daemon.start_nova() == 1
+    assert "Cannot open launcher log" in capsys.readouterr().err
+
+
+def test_pid_write_failure_cleans_up_only_new_launch(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    daemon = _load_start_daemon()
+    checks = iter([False, True])
+    stopped = []
+    launch = SimpleNamespace(process=SimpleNamespace(pid=123))
+    owned = SimpleNamespace(observe=lambda: None, stop=lambda: stopped.append(launch) or True)
+    monkeypatch.setattr(daemon, "_is_running", lambda: next(checks))
+    monkeypatch.setattr(daemon, "_port_listener", lambda: None)
+    monkeypatch.setattr(daemon, "_ensure_ollama", lambda: None)
+    monkeypatch.setattr(daemon, "PID_DIR", tmp_path)
+    monkeypatch.setattr(daemon, "PID_FILE", tmp_path)  # cannot write a PID over a directory
+    monkeypatch.setattr(daemon, "spawn_admitted_backend", lambda **kwargs: launch)
+    monkeypatch.setattr(daemon, "record_backend_outcome", lambda *args, **kwargs: None)
+    monkeypatch.setattr(daemon, "_AdmittedProcessTree", lambda proc: owned)
+    assert daemon.start_nova(open_browser=False) == 1
+    assert stopped == [launch]

@@ -100,3 +100,48 @@ def test_stop_daemon_only_stops_nova_listener():
     assert "src.brain_server:app" in source
     assert "non-Nova process" in source
     assert "PID_FILE.unlink" in source
+
+
+def _isolated_stop_daemon(tmp_path, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("test_stop_daemon", STOP_DAEMON_PATH)
+    assert spec is not None and spec.loader is not None
+    daemon = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(daemon)
+    daemon.PID_FILE = tmp_path / "nova_backend.pid"
+    daemon.PID_FILE.write_text("123", encoding="utf-8")
+    command = f"python -m uvicorn src.brain_server:app --app-dir {daemon.BACKEND_DIR}"
+    monkeypatch.setattr(daemon, "_command_line_for_pid", lambda pid: command)
+    monkeypatch.setattr(daemon, "_port_listener", lambda: None)
+    return daemon
+
+
+def test_failed_stop_retains_pid(tmp_path, monkeypatch):
+    daemon = _isolated_stop_daemon(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "_stop_pid", lambda pid: False)
+    assert daemon.stop_nova() == 1
+    assert daemon.PID_FILE.read_text() == "123"
+
+
+def test_successful_stop_requires_process_exit(tmp_path, monkeypatch):
+    import psutil
+
+    daemon = _isolated_stop_daemon(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "_stop_pid", lambda pid: True)
+    monkeypatch.setattr(psutil, "pid_exists", lambda pid: True)
+    assert daemon.stop_nova() == 1
+    assert daemon.PID_FILE.exists()
+    monkeypatch.setattr(psutil, "pid_exists", lambda pid: False)
+    assert daemon.stop_nova() == 0
+    assert not daemon.PID_FILE.exists()
+
+
+def test_foreign_listener_is_never_stopped(tmp_path, monkeypatch):
+    daemon = _isolated_stop_daemon(tmp_path, monkeypatch)
+    daemon.PID_FILE.unlink()
+    monkeypatch.setattr(daemon, "_port_listener", lambda: (444, "unrelated server"))
+    calls = []
+    monkeypatch.setattr(daemon, "_stop_pid", lambda pid: calls.append(pid))
+    assert daemon.stop_nova() == 1
+    assert calls == []
