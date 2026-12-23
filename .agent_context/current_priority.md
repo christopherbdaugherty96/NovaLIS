@@ -2,10 +2,10 @@
 
 ## Active checkpoint
 
-- **Only task** — finish [PR #573](https://github.com/christopherbdaugherty96/NovaLIS/pull/573) on `codex/offline-bounded-answer-replay`. Token optimization is closed. Leave #572 in draft.
-- **Verify** — one settled same-session answer, interrupted replay, WebSocket teardown and accounting. Check push and PR runs on the latest head.
-- **Exit** — present merge readiness for owner approval. After merge, desktop reliability and matched runtime measurements come next.
-- **Limits** — offline fictional fixtures only. Preserve all HOLDs, approvals and spending controls. No live provider or new features.
+- **Only task** — desktop operational recovery on `codex/installed-launcher-recovery`. #573 merged at `8b609fb9` and verified. Leave #572 in draft.
+- **Verify** — installed shortcut startup, backend readiness, dashboard connection, stop and restart. Hosted tests cannot establish owner desktop acceptance.
+- **Next** — measure Windows idle, Nova without inference, direct Ollama and equivalent local inference through Nova on the owner's laptop.
+- **Limits** — preserve all HOLDs, approvals and spending controls. No live hosted calls, feature expansion or distribution.
 
 ## Standing decisions
 

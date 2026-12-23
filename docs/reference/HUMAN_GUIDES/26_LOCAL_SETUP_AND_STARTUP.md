@@ -111,7 +111,10 @@ If you prefer the repo startup scripts instead, note that they look first for:
 - `nova_backend\\venv\\Scripts\\python.exe` on Windows
 - `nova_backend/venv/bin/python` on macOS/Linux
 
-If that backend-local venv does not exist, the scripts fall back to `python` or `python3` on PATH.
+If the backend-local environment is missing, both Windows batch files try
+the project root's `venv` from the quickstart, then `.venv` from this guide,
+then `python` on PATH. A shortcut needs no shell activation.
+The macOS/Linux scripts fall back to `python` or `python3` on PATH.
 
 ## Compatibility Requirements Path
 
@@ -163,7 +166,7 @@ Use:
 Both scripts:
 - start the backend
 - wait for `/phase-status`
-- write logs to `scripts/pids/`
+- write backend logs to the locations below
 - open the dashboard URL when possible
 
 ## Stopping Nova
@@ -178,14 +181,17 @@ Use:
 
 ## Logs And PID Files
 
-Runtime logs and PID state live under:
-- `scripts/pids/`
+The Windows launcher writes `nova.log` and `nova_backend.pid` together.
 
-The main files are:
-- `nova_backend.out.log`
-- `nova_backend.err.log`
-- `nova_backend.pid`
-- `nova.log` when started through `scripts/start_daemon.py`
+- For an installation under Program Files, look in `%LOCALAPPDATA%\Nova\logs\`.
+- If you set `NOVA_RUNTIME_DIR`, look in `%NOVA_RUNTIME_DIR%\logs\` instead.
+- Other Windows checkouts use `scripts/pids/`.
+
+Windows launcher exit code 2 means the backend is ready but the browser handoff
+failed or could not be confirmed. Open the displayed local URL to check the dashboard.
+
+The shell scripts use `scripts/pids/` for `nova_backend.out.log`,
+`nova_backend.err.log` and `nova_backend.pid`.
 
 For installed Windows builds, also check:
 - `%LOCALAPPDATA%\Nova\data\ledger.jsonl`

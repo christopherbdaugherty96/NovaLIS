@@ -20,6 +20,7 @@ The script:
 Exit codes:
     0 — Nova is running and reachable
     1 — failed to start
+    2 — backend ready, requested dashboard handoff rejected or unverified
 """
 
 from __future__ import annotations
@@ -41,7 +42,12 @@ if str(BACKEND_DIR) not in sys.path:
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from daemon_paths import launcher_directory
 from local_readiness_probe import probe_phase_status
+
+PID_DIR = launcher_directory(PROJECT_ROOT)
+PID_FILE = PID_DIR / "nova_backend.pid"
+
 from src.governor.backend_startup_admission import (
     BackendStartupAdmissionError,
     record_backend_outcome,
@@ -69,8 +75,6 @@ URL_HOST = f"[{HOST}]" if ":" in HOST else HOST
 BASE_URL = f"http://{URL_HOST}:{PORT}"
 HEALTH_ENDPOINT = f"{BASE_URL}/phase-status"
 STARTUP_TIMEOUT = int(os.environ.get("NOVA_STARTUP_TIMEOUT", "90"))  # seconds
-PID_DIR = Path(__file__).resolve().parent / "pids"
-PID_FILE = PID_DIR / "nova_backend.pid"
 
 
 def _is_running() -> bool:
@@ -306,26 +310,25 @@ def start_nova(
 ) -> int:
     if _is_running():
         print(f"[Nova] Already running at {BASE_URL}")
-        if open_browser:
-            _open_dashboard(open_as_app=app_window)
+        if open_browser and not _open_dashboard(open_as_app=app_window):
+            return 2
         return 0
 
     if not _port_available_for_startup():
         return 1
 
-    _ensure_ollama()
-
-    print("[Nova] Starting the admitted local backend command.")
-
-    # Log Nova's stdout + stderr so startup failures are diagnosable.
-    # The log file lives next to start_daemon.py's sibling pids/ directory,
-    # matching where start_nova.bat puts its logs.
-    PID_DIR.mkdir(exist_ok=True)
     _nova_log = PID_DIR / "nova.log"
+    try:
+        PID_DIR.mkdir(parents=True, exist_ok=True)
+        _log_fh = open(_nova_log, "a")
+    except OSError as error:
+        print(f"[Nova] ERROR: Cannot open launcher log ({error}).", file=sys.stderr)
+        return 1
     print(f"[Nova] Server output -> {_nova_log}")
-    _log_fh = open(_nova_log, "a")
 
     try:
+        _ensure_ollama()
+        print("[Nova] Starting the admitted local backend command.")
         launch = spawn_admitted_backend(
             executable=Path(sys.executable),
             backend_dir=BACKEND_DIR,
@@ -336,12 +339,13 @@ def start_nova(
             initiation=initiation,
         )
     except BackendStartupAdmissionError as error:
-        _log_fh.close()
         print(
             f"[Nova] ERROR: Backend startup was not admitted ({error}).",
             file=sys.stderr,
         )
         return 1
+    finally:
+        _log_fh.close()
     proc = launch.process
     owned = _AdmittedProcessTree(proc)
 
@@ -360,17 +364,21 @@ def start_nova(
             except BackendStartupAdmissionError as error:
                 if not owned.stop():
                     print("[Nova] WARNING: Launch cleanup could not be verified.", file=sys.stderr)
-                _log_fh.close()
                 print(
                     f"[Nova] ERROR: Backend readiness evidence failed ({error}).",
                     file=sys.stderr,
                 )
                 return 1
+            try:
+                PID_FILE.write_text(str(running_pid), encoding="utf-8")
+            except OSError as error:
+                print(f"[Nova] ERROR: Cannot record backend PID ({error}).", file=sys.stderr)
+                if not owned.stop():
+                    print("[Nova] WARNING: Launch cleanup could not be verified.", file=sys.stderr)
+                return 1
             print(f"[Nova] Running at {BASE_URL} (PID {running_pid})")
-            PID_FILE.write_text(str(running_pid), encoding="utf-8")
-            _log_fh.close()
-            if open_browser:
-                _open_dashboard(open_as_app=app_window)
+            if open_browser and not _open_dashboard(open_as_app=app_window):
+                return 2
             return 0
         exit_code = proc.poll()
         if exit_code is not None:
@@ -393,7 +401,6 @@ def start_nova(
             )
             if not owned.stop():
                 print("[Nova] WARNING: Launch cleanup could not be verified.", file=sys.stderr)
-            _log_fh.close()
             return 1
         time.sleep(1)
 
@@ -411,7 +418,6 @@ def start_nova(
         f"[Nova] Check {_nova_log} for details.",
         file=sys.stderr,
     )
-    _log_fh.close()
     return 1
 
 
