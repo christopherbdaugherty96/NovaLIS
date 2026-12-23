@@ -1,7 +1,7 @@
 # NovaLIS — Owner-Approved Memory, Continuity and Lightweight Runtime Direction
 
 **Date:** 2026-12-21  
-**Status:** owner-approved planning direction; future work / not runtime truth  
+**Status:** Owner-approved December 21 planning direction. December 23 product proposals are for evaluation only.  
 **Reference revision:** `3fd09dd6e3b20c9d6c1dda0e0fd73cbed09eb3e2` (PR #571)  
 **Audience:** future Codex sessions, maintainers and architecture reviewers.
 
@@ -12,8 +12,8 @@ This document records the owner's approval of the planning direction discussed o
 - Preserve Nova as a governed, local-first personal intelligence application: Awareness → Decision → Authority → Execution → Outcome, connected by Continuity.
 - An 8 GB Windows laptop has genuine local inference constraints, but is not proven incapable of running Nova's core. Application overhead, model inference, Windows pressure and development/verification infrastructure are separate resource problems. Measure before recommending new hardware or a rewrite.
 - Prioritize a reliable lightweight core, with optional reasoning and knowledge retrieval invoked when needed. Preserve explicitly enabled essential services and governance.
-- Complete review of the currently selected offline, bounded conversation replay design first. The recent synthetic pilot is not evidence of live reasoning or dynamic hosted continuity.
-- Then attribute resource consumption using comparable measurements on the owner's actual Windows machine, subject to separate authorization.
+- Finish the bounded offline replay review in [#573](https://github.com/christopherbdaugherty96/NovaLIS/pull/573) first. The recent synthetic pilot is not evidence of live reasoning or dynamic hosted continuity.
+- Before benchmarking, establish repeatable desktop startup, use and shutdown within the existing gates. Then attribute resource consumption using comparable measurements on the owner's actual Windows machine, subject to separate authorization.
 - Consolidate relevant conversation and governed memory into a bounded context package; reuse the existing Second Brain work, rather than create another memory engine.
 - Expand the intended Obsidian-based knowledge workspace (working name: Christopher's Knowledge Vault) to the full personal knowledge ecosystem, not just software projects or prior conversation. Start only with a fictional, isolated, read-only vault experiment.
 - Preserve original sources of truth, confidence/provenance, confidentiality, explicit authorization and inspectable receipts. Knowledge can inform decisions; it cannot authorize them.
@@ -123,18 +123,33 @@ Evaluate exact and paraphrased recall, topic return after distraction, restart p
 
 | Order | Lane | Evidence required before considering progression |
 |---|---|---|
-| 1 | Current offline conversation replay | Review exact bounded replay; synthetic distinctive-detail recall, same-session/settled-result checks, negative cases, accurate accounting/status; separate implementation approval |
-| 2 | Lightweight runtime attribution | Comparable authorized Windows baseline/core/direct model/Nova model runs; distinguish actual measured bottlenecks from estimates |
+| 1 | Current offline conversation replay | Review #573 for exact same-session replay of one settled answer, distinctive-detail recall, negative cases and truthful accounting. Further implementation needs separate approval. |
+| 2 | Desktop reliability and lightweight runtime attribution | Verify startup, operation and shutdown before matched, authorized Windows baseline/core/direct model/Nova model runs. Isolate measured bottlenecks. |
 | 3 | Targeted optimization | Reproduced issue and matched before/after evidence; preserve existing constraints, essential services and truthful receipts |
 | 4 | Context consolidation | Reproduced relevance/provenance issues; bounded context contract, unavailable/conflict/deletion and continuity regression evidence |
 | 5 | Read-only Second Brain pilot | Fictional vault retrieval, privacy isolation, non-authorizing boundary and resource/quality evidence |
-| 6 | Daily-use evaluation | One bounded cross-domain flow (e.g., chat, calendar, memory and reminders), accurate outcomes and failures; separate desktop/B0 acceptance decision |
+| 6 | Daily-use evaluation | Evaluate reasoning with authorized inference, verify existing capabilities, then trial one bounded daily workflow. Desktop and B0 acceptance remain separate decisions. |
 
 Do not execute all lanes at once. No parallel capability expansion, unattended autonomy, new paid provider path, or mass refactor based on this record. Review decisions against actual evidence and the active owner sequence. Preserve B0, desktop, release, recovery and Data-Out HOLDs. The full operational and live-hosted gates remain separate; the proposed ceiling is not payment authorization.
 
+### Proposed owner outcomes — December 23
+
+The [Consumer North Star proposal (#459)](https://github.com/christopherbdaugherty96/NovaLIS/pull/459) asks whether Nova keeps important things from slipping through the cracks. Its interface is a proposal, not a shipped feature or a change to gate order.
+
+- **Today** surfaces priorities, commitments and a Morning Brief. News intelligence and Topic/Story Watch should explain what changed since the last update and cite the source.
+- **Waiting** shows outstanding replies, decisions and unfinished tasks. Confirm inferred commitments with the owner before saving them.
+- **Done** shows verified outcomes. Check calendar events and reminders against their source and observe actual desktop effects before expanding those capabilities.
+- **Ask Nova** should answer questions about permitted documents, cite relevant passages and resume a project across conversations with the last decision, open question and next step.
+
+**Proposed seven-day owner-use evaluation.** Resume one project each day. Score reasoning quality first: correct conclusions, supporting evidence and honest uncertainty. Record missed items, wrong recalls, repeated explanations and unverified outcomes. Did the owner voluntarily return because Nova remembered something useful? This trial would require approval and cannot certify release readiness.
+
+**Design direction.** Use progressive reasoning: answer simple requests cheaply and reserve deeper analysis for complex work. Compare authorized local and hosted models on the same tasks through existing boundaries. Provider flexibility grants no permission to transmit data or spend.
+
+**Deferred.** Personal use comes first. Improve the interface and public GitHub presentation after dependable use. Keep eventual commercial distribution subject to release gates. Advanced automation requires separate approval. Shopify, Auralis Digital and persistent business assistance remain deferred. Continuous reasoning and persistent research are research topics only. No background activity or automation is authorized.
+
 ## 7. Future Codex session handoff
 
-> Start with current main and active owner sequence. Read this dated direction record, the current runtime truth/verification evidence, existing Second Brain plans, applicable AGENTS.md files and open PRs. Check whether the current offline replay lane has advanced. Report the actual current status and discrepancies. Preserve all HOLDs and owner authority. Identify the single highest-value next action under the active scope, with evidence, risks and acceptance tests. Keep laptop resource attribution, context consolidation and the full personal knowledge vault as ordered future work; do not treat them as implementation clearance. Reuse existing components, avoid duplicate architecture, and distinguish implemented, tested, verified, blocked and proposed. Ask for separate approval before implementation, live transmission, charges, state mutation, deployment or merging.
+As of December 23, [#574](https://github.com/christopherbdaugherty96/NovaLIS/pull/574) closed token optimization. The owner's subsequent direction supersedes its pause on **#573 only**. Check the current PR head and the active checkpoint against later owner decisions. Review offline replay, accounting and the reported intermittent WebSocket teardown separately. Preserve all HOLDs and require separate approval for implementation beyond scope, merges, live transmission, spending, state mutation, recovery or deployment.
 
 ## Final decision
 
