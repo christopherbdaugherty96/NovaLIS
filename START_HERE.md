@@ -9,8 +9,7 @@ identifies what matters, reduces uncertainty, and coordinates authorized tools o
 and authority justify action.
 
 Nova is currently an alpha build for technical users and early adopters. It is not a finished
-consumer product. For current work state and authority boundaries, see the
-[Daily Command Center](docs/status/DAILY_COMMAND_CENTER.md).
+consumer product. See the [active checkpoint](.agent_context/current_priority.md#active-checkpoint) for the current assignment and the owner records below for authority boundaries.
 
 **First visit:** read the [project overview](README.md), follow the [local Quickstart](QUICKSTART.md),
 then check the [frozen 2026-12-17 B0 baseline](docs/capability_verification/baselines/B0-2026-12-17/README.md).
@@ -156,7 +155,7 @@ granted no new capability or authority.
 
 ## Current Truth First
 
-Before the fast path below, use this recommended reading order:
+Consult these references by topic:
 
 1. [Canonical Truth Index](docs/CANONICAL/00_INDEX.md) — how to read repo truth
 2. [Daily Command Center](docs/status/DAILY_COMMAND_CENTER.md) — dated work-status record

@@ -1,36 +1,19 @@
 # Active TODO — Nova
 
-Last reviewed: 2026-11-18. Current scope note: 2026-12-19.
+Use the [active checkpoint](../../.agent_context/current_priority.md#active-checkpoint) for the current assignment.
+Dated records below preserve evidence and constraints. They do not start work.
 
-## Active now — offline hosted conversation pilot
+## Deferred work
 
-1. Review draft PR #569's fictional normal-WebSocket scenario and its two
-   Governor-mediated requests through synthetic DNS/HTTP adapters. The offline
-   test proves routing and accounting, not live model reasoning or dynamic
-   recovery from the first provider response.
-2. Review the exact future outbound payloads, Data-Out grant, credential handling,
-   receipts, and Windows interruption gate before seeking separate live-test approval.
+- [Offline pilot decision](../decisions/2026-12-19-hosted-conversation-pilot.md). Review exact payloads, Data-Out grant,
+  credentials, receipts and the Windows interruption gate before any separate
+  live-test approval. No real requests, credentials, spending or HOLD changes.
+- [Product-evidence amendment](../decisions/2026-11-18-product-evidence-operating-amendment.md). Preserve separate performance and quality scores,
+  the five-turn gate before the unchanged 31-turn benchmark, model viability
+  decision, one owner workflow and one reproduced repair. See
+  [dated evidence](../status/CURRENT_WORK_STATUS.md#dated-evidence).
 
-Decision: `docs/decisions/2026-12-19-hosted-conversation-pilot.md`. No provider
-request, real credential use, spending, or HOLD lift is in this scope.
-
-This file is the current actionable task inventory. Historical lane detail belongs in Git history and dated proof/strategy artifacts, not in the active queue.
-
-## Active Now — product evidence (2026-11-18)
-
-1. Run the authorized low-overhead five-turn 2K/128 acceptance test.
-2. Record performance and conversational-quality scores separately.
-3. Decide whether `gemma2:2b` is viable for a provisional Lite workload.
-4. Run the unchanged 31-turn benchmark only after the lightweight gate passes.
-5. Test one complete owner-use workflow and select one reproduced repair.
-
-Parallel boundary: preserve safe local operation and continue only required release-security
-proof. Do not activate providers, implement permanent hardware profiles, or treat product
-evaluation as release acceptance.
-
-Decision record: [Product-Evidence Operating Amendment](../decisions/2026-11-18-product-evidence-operating-amendment.md).
-
-## Active Now — owner operating sequence (2026-10-27)
+## Standing owner operating sequence (2026-10-27)
 
 ```text
 OWNER_OPERATING_SEQUENCE_2026_10_27: ACTIVE

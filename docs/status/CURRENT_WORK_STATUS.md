@@ -1,29 +1,20 @@
 # Nova Current Work Status
 
-Last reviewed: 2026-11-18. Current scope note: 2026-12-19.
+Use the [active checkpoint](../../.agent_context/current_priority.md#active-checkpoint) for the current assignment.
+Dated records below preserve evidence and constraints. They do not start work.
 
-## Current approved scope — offline hosted conversation pilot (2026-12-19)
+## Dated evidence
 
-Prepare a fictional, default-off pilot and verify normal WebSocket conversation
-routing/context offline. The two-attempt/$0.61 controls and Data-Out, B0, desktop,
-and distribution HOLDs remain unchanged. No live provider call or general hosted
-chat activation is authorized. See the [owner decision](../decisions/2026-12-19-hosted-conversation-pilot.md).
-The November local-model sequence below is retained as earlier scope-limited evidence.
+- December 19 — [Offline pilot decision](../decisions/2026-12-19-hosted-conversation-pilot.md).
+  Fictional WebSocket routing and accounting evidence alone cannot establish live
+  reasoning, dynamic recovery or permission for a real request.
+- November 18 — [Product-evidence amendment](../decisions/2026-11-18-product-evidence-operating-amendment.md).
+  PR #518 established isolated backend readiness at `ed0a533e`.
+  `gemma2:2b` with test-only 2K/128 produced one useful response in about
+  13.7 seconds at 95.9% RAM. The five-turn test stopped. No sustained acceptance,
+  permanent profile or distribution approval follows from this result.
 
-## Current operating state — 2026-11-18
-
-- PR #518 bounded backend-startup repair: complete on baseline `ed0a533e`.
-- Isolated Python environment and backend readiness: accepted.
-- Verified local model: `gemma2:2b`.
-- Temporary 2K/128 inference: PARTIAL; one useful response, unsafe sustained memory margin.
-- Five-turn context acceptance: pending low-overhead run.
-- 31-turn benchmark: HOLD until the lightweight gate passes.
-- Permanent hardware-profile implementation: deferred pending evidence.
-- External distribution: HOLD pending required Data-Out and Windows release proof.
-
-Current direction is defined by the [2026-11-18 product-evidence amendment](../decisions/2026-11-18-product-evidence-operating-amendment.md).
-
-## Current owner operating sequence — 2026-10-27
+## Standing owner operating sequence — 2026-10-27
 
 ```text
 OWNER_OPERATING_SEQUENCE_2026_10_27: ACTIVE
