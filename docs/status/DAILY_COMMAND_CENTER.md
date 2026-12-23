@@ -1,33 +1,12 @@
 # Daily Command Center
 
-## Current approved work — offline hosted conversation pilot (2026-12-19)
+Use the [active checkpoint](../../.agent_context/current_priority.md#active-checkpoint) for the current assignment.
+Dated records below preserve evidence and constraints. They do not start work.
 
-Prepare and verify the fictional, default-off conversation pilot offline. Preserve the
-$0.61 ceiling, two-attempt restriction, and all live provider, Data-Out, desktop, B0,
-and distribution HOLDs. See the [owner decision](../decisions/2026-12-19-hosted-conversation-pilot.md).
-The earlier local lightweight five-turn sequence below remains historical product
-evidence, not the active engineering task during this approved pilot.
+For the November local evaluation and December pilot, see
+[work status](CURRENT_WORK_STATUS.md#dated-evidence).
 
-## Current command — product-evidence amendment (2026-11-18)
-
-```text
-TRACK A: preserve safe local operation
-TRACK B NEXT: low-overhead lightweight five-turn acceptance
-AFTER PASS: model viability decision -> unchanged 31-turn benchmark
-PRODUCT TARGET: one complete owner-use workflow
-RELEASE GATE: required Data-Out and clean Windows proof remain mandatory
-```
-
-The current lightweight evidence is PARTIAL: one real 2K/128 response completed in about
-13.7 seconds, but memory reached 95.9% and the five-turn test stopped. Do not treat this as
-conversation acceptance or a permanent hardware profile.
-
-Decision record: [Product-Evidence Operating Amendment](../decisions/2026-11-18-product-evidence-operating-amendment.md).
-
-The October 27 sequence below remains applicable except where this amendment permits
-bounded product evaluation before release certification is complete.
-
-## Current command — owner operating sequence (2026-10-27)
+## Standing owner operating sequence (2026-10-27)
 
 ```text
 OWNER_OPERATING_SEQUENCE_2026_10_27: ACTIVE

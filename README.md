@@ -52,7 +52,7 @@ The installer is not a generally distributed release artifact.
 
 ## Future Directions
 
-The immediate priority is to finish local operational verification and address demonstrated failures. Provider access, stronger models, and distribution remain separately gated by owner decisions and security proof.
+See the [active checkpoint](.agent_context/current_priority.md#active-checkpoint) for current engineering work. Provider access, stronger models, and distribution remain separately gated by owner decisions and security proof.
 
 ## Verification and current limits
 
