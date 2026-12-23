@@ -13,10 +13,40 @@ import psutil
 import pytest
 
 
-@pytest.mark.skipif(
+pytestmark = pytest.mark.skipif(
     sys.platform != "win32" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
     reason="requires disposable GitHub-hosted Windows",
 )
+
+
+def test_source_shortcuts_use_documented_virtual_environment(tmp_path):
+    """A shortcut has no activated shell. Exercise both wrappers without PATH Python."""
+    source = Path(__file__).resolve().parents[3]
+    root = tmp_path / "Nova source"
+    (root / "scripts").mkdir(parents=True)
+    venv = root / ".venv"
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=30,
+    )
+    env = {**os.environ, "PATH": str(Path(os.environ["SystemRoot"]) / "System32")}
+    for action in ("start", "stop"):
+        wrapper = f"{action}_nova.bat"
+        shutil.copy2(source / wrapper, root)
+        (root / "scripts" / f"{action}_daemon.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "assert Path(sys.prefix) == Path(__file__).parents[1] / '.venv'\n"
+            "print('called', *sys.argv[1:])\n"
+            "sys.exit(2)\n", encoding="utf-8",
+        )
+        result = subprocess.run(
+            [env["COMSPEC"], "/d", "/c", wrapper], cwd=root, env=env,
+            capture_output=True, text=True, timeout=15,
+        )
+        assert result.returncode == 2, (wrapper, result.stdout, result.stderr)
+        expected = "called --app-window" if action == "start" else "called"
+        assert result.stdout.strip() == expected
+
+
 def test_installed_backend_start_reuse_stop_and_restart(tmp_path):
     # Windows can reset ProgramFiles on child creation. Use a unique temporary
     # directory under the real installation root on the disposable runner.
@@ -34,7 +64,8 @@ def _exercise_launcher(root, local):
             source / tree, root / tree,
             ignore=shutil.ignore_patterns("__pycache__", "nova_state", "pids", "*.log"),
         )
-    shutil.copy2(source / "stop_nova.bat", root)
+    for wrapper in ("start_nova.bat", "stop_nova.bat"):
+        shutil.copy2(source / wrapper, root)
     venv = root / "nova_backend" / "venv"
     subprocess.run(
         [sys.executable, "-m", "venv", "--without-pip", "--system-site-packages", str(venv)],
@@ -59,6 +90,7 @@ def _exercise_launcher(root, local):
         str(venv / "Scripts" / "python.exe"), str(root / "scripts" / "start_daemon.py"),
         "--no-browser",
     ]
+    batch = [env["COMSPEC"], "/d", "/c", "start_nova.bat", "--no-browser"]
     stop = [env["COMSPEC"], "/d", "/c", "stop_nova.bat"]
 
     def run(command):
@@ -72,14 +104,14 @@ def _exercise_launcher(root, local):
             pytest.fail(f"Exit {result.returncode}\n{result.stdout}\n{result.stderr}\n{tail}")
         return result.stdout
 
-    for _ in range(2):
+    for launch, reuse in ((start, batch), (batch, start)):
         try:
-            output = run(start)
+            output = run(launch)
             assert pid_path.is_file(), output
             backend = psutil.Process(int(pid_path.read_text()))
             assert "src.brain_server:app" in backend.cmdline()
             assert not (root / "scripts" / "pids").exists()
-            assert "Already running" in run(start)
+            assert "Already running" in run(reuse)
             assert int(pid_path.read_text()) == backend.pid
             for path in ("/phase-status", "/"):
                 http = HTTPConnection("127.0.0.1", port, timeout=10)
