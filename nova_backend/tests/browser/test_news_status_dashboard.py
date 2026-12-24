@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from tests.browser.dashboard_routes import greet
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -46,6 +47,7 @@ def test_news_widget_preserves_backend_status(status, expected, headline):
             if socket.url != "ws://nova-dashboard.test/ws":
                 socket.close()
                 return
+            greet(socket)
             socket.on_message(
                 lambda raw: socket.send(json.dumps({
                     "type": "news", "items": items, "categories": {},
@@ -57,6 +59,8 @@ def test_news_widget_preserves_backend_status(status, expected, headline):
         context.route_web_socket("**/*", route_socket)
         page = context.new_page()
         page.goto(ORIGIN)
+        page.wait_for_function("chatSessionReady()")
+        page.locator("#btn-news-refresh").dispatch_event("click")
         playwright.expect(page.locator("#news-summary")).to_have_text(expected)
         if headline:
             playwright.expect(page.locator("#news-list .news-item-title")).to_have_text(headline)

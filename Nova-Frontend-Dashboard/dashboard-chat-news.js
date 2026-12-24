@@ -1503,12 +1503,6 @@ function renderAwarenessBrief(msg) {
   chat.scrollTop = chat.scrollHeight;
 }
 
-function ensureSingleWelcomeMessage() {
-  const chat = $("chat-log");
-  if (!chat || chat.children.length > 0) return;
-  appendPlainAssistantMessage("Hello. How can I help?");
-}
-
 function showThoughtOverlay(anchor, thoughtData) {
   let overlay = document.getElementById("thought-overlay");
   if (!overlay) {
@@ -2538,9 +2532,10 @@ function reconnectForStop() {
   const oldWs = ws;
   ws = null;
   if (oldWs) {
+    clearTimeout(oldWs.startupTimeout);
     // Detach handlers so the abandoned socket's close does not schedule a duplicate
     // reconnect and its late frames are never delivered to the client.
-    try { oldWs.onclose = null; oldWs.onerror = null; oldWs.onmessage = null; } catch (_) {}
+    try { oldWs.onopen = null; oldWs.onclose = null; oldWs.onerror = null; oldWs.onmessage = null; } catch (_) {}
     try { oldWs.close(); } catch (_) {}
   }
   stopWsKeepalive();
@@ -2748,6 +2743,8 @@ function scheduleWebSocketReconnect(delayMs = 250) {
 function queueUserMessageForReconnect(message) {
   const payload = (message && typeof message === "object" && !Array.isArray(message)) ? { ...message } : null;
   if (!payload) return;
+  // A queued turn is covered by the socket startup deadline until dispatch.
+  clearManualTurnTimeout();
   queuedUserMessages.push(payload);
   if (queuedUserMessages.length > 8) {
     queuedUserMessages = queuedUserMessages.slice(-8);
@@ -2755,12 +2752,27 @@ function queueUserMessageForReconnect(message) {
 }
 
 function flushQueuedUserMessages() {
-  if (!ws || ws.readyState !== WebSocket.OPEN || queuedUserMessages.length === 0) return;
-  const pending = queuedUserMessages.slice();
+  if (!chatSessionReady()) return;
+  const pending = queuedUserMessages.find((item) => item.turn_id === activeManualTurnId);
   queuedUserMessages = [];
-  pending.forEach((payload) => {
-    safeWSSend(payload);
-  });
+  if (!pending || !manualTurnInFlight || abandonedTurns.has(pending.turn_id)) return;
+  if (safeWSSend(pending)) {
+    scheduleManualTurnTimeout(pending.turn_id);
+  } else {
+    restoreUnsentDraft(pending);
+  }
+}
+
+function restoreUnsentDraft(pending) {
+  const input = $("chat-input");
+  if (input && !input.value) input.value = pending.text;
+  const reason = "Nova could not send your request. Review it and send again when ready.";
+  clearActiveManualTurn("Failed", reason);
+  workflowFocusState.awaitingResponse = false;
+  workflowFocusState.status = "Not sent";
+  workflowFocusState.now = reason;
+  renderWorkflowFocusWidget();
+  appendPlainAssistantMessage(reason);
 }
 
 // Client keepalive: send a lightweight ping well within the server's WS idle
@@ -2775,7 +2787,7 @@ function startWsKeepalive() {
   stopWsKeepalive();
   wsKeepaliveTimer = setInterval(() => {
     if (document.hidden) return;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (chatSessionReady()) {
       try { ws.send(JSON.stringify({ type: "ping" })); } catch (_) {}
     }
   }, WS_KEEPALIVE_INTERVAL_MS);
@@ -2790,7 +2802,7 @@ function stopWsKeepalive() {
 function queueStartupHydration(delayMs, task) {
   const timer = setTimeout(() => {
     startupHydrationTimers = startupHydrationTimers.filter((entry) => entry !== timer);
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!chatSessionReady()) return;
     try {
       task();
     } catch (_) {
@@ -2880,22 +2892,51 @@ function connectWebSocket() {
   ws = new WebSocket(`${WS_BASE}/ws`);
   renderHeaderStatus(activePageState);
 
+  const socket = ws;
+  let sawGreeting = false;
+  socket.startupTimeout = setTimeout(() => {
+    if (ws === socket && !socket.sessionReady) socket.close();
+  }, MANUAL_TURN_TIMEOUT_MS);
+
   ws.onopen = () => {
+    if (ws !== socket) return;
     clearStartupHydrationTimers();
-    flushQueuedUserMessages();
     startWsKeepalive();
+    renderHeaderStatus(activePageState);
+    renderWorkflowFocusWidget();
+  };
+
+  function finishStartup() {
+    clearTimeout(socket.startupTimeout);
+    socket.sessionReady = true;
+    renderWorkflowFocusWidget();
+    flushQueuedUserMessages();
     if (typeof probeRuntimeHealthOnce === "function") probeRuntimeHealthOnce();
     renderHeaderStatus(activePageState);
     renderIntroPage();
     renderHomeLaunchWidget();
     renderSettingsPage();
     startMorningFallbackTimer();
-  };
+  }
 
   ws.onmessage = (e) => {
+    if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
     let msg;
     try { msg = JSON.parse(e.data); }
     catch { return; }
+
+    // session_handler sends this untagged pair only after the initial audit.
+    // Keep the greeting (including any startup warning) out of the queued turn.
+    if (!socket.sessionReady) {
+      if (!msg || msg.turn_id != null) return;
+      if (msg.type === "chat" && typeof msg.message === "string" && msg.message.trim()) {
+        sawGreeting = true;
+      } else {
+        if (msg.type === "chat_done" && sawGreeting) finishStartup();
+        if (msg.type === "error") socket.close();
+        return;
+      }
+    }
 
     // Drop any late frame belonging to a turn the user pressed Stop on, regardless of
     // current in-flight state, so an abandoned turn can never render or overwrite a
@@ -3160,7 +3201,13 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
-    if (manualTurnInFlight || waitingForAssistant) {
+    clearTimeout(socket.startupTimeout);
+    if (ws !== socket) return;
+    const pending = queuedUserMessages.find((item) => item.turn_id === activeManualTurnId);
+    queuedUserMessages = [];
+    if (pending) {
+      restoreUnsentDraft(pending);
+    } else if (manualTurnInFlight || waitingForAssistant) {
       clearActiveManualTurn("Failed", "The runtime connection closed before Nova confirmed completion.");
     } else {
       clearManualTurnTimeout();
@@ -3168,6 +3215,7 @@ function connectWebSocket() {
     clearStartupHydrationTimers();
     stopWidgetAutoRefresh();
     stopWsKeepalive();
+    renderWorkflowFocusWidget();
     if (typeof applyCanonicalRuntimeHealth === "function") {
       applyCanonicalRuntimeHealth({ source: "websocket_close" });
     }
@@ -4625,7 +4673,6 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
   window.addEventListener("beforeunload", () => stopLiveHelpSession("", false));
-  ensureSingleWelcomeMessage();
   showFirstRunGuideIfNeeded();
 
   const workflowRefineBtn = $("btn-workflow-refine");

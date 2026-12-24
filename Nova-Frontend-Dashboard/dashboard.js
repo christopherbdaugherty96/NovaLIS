@@ -494,6 +494,8 @@ function resolveCanonicalRuntimeHealth(overrides = {}) {
     candidates.push(["Connecting", "Nova is opening the local runtime channel."]);
   } else if (readyState !== WebSocket.OPEN) {
     candidates.push(["Connecting", "Nova is reconnecting to the local runtime channel."]);
+  } else if (!chatSessionReady()) {
+    candidates.push(["Connecting", "Nova is initializing the session."]);
   }
   candidates.push([runtimeHealthFromTrustFailure(trustState.failureState), userRuntimeStateLabel(trustState.failureState)]);
 
@@ -575,10 +577,17 @@ function startRuntimeHealthProbes() {
   runtimeHealthProbeTimer = setInterval(probeRuntimeHealthOnce, RUNTIME_HEALTH_PROBE_INTERVAL_MS);
 }
 
+function chatSessionReady() {
+  return Boolean(ws && ws.readyState === WebSocket.OPEN && ws.sessionReady);
+}
+
 function getHeaderConnectionPresentation() {
   const canonical = applyCanonicalRuntimeHealth({ source: "header" });
   if (canonical.state === "Critical") return { tone: "degraded", label: "Critical" };
   if (canonical.state === "Unavailable") return { tone: "degraded", label: "Unavailable" };
+  if (ws && ws.readyState === WebSocket.OPEN && !chatSessionReady()) {
+    return { tone: "connecting", label: "Initializing" };
+  }
   if (canonical.state === "Recovering") return { tone: "connecting", label: "Recovering" };
   if (canonical.state === "Degraded") return { tone: "degraded", label: "Degraded - check status" };
   if (canonical.state === "Connecting") {
@@ -1352,7 +1361,7 @@ function getConnectionRuntimeItem(label) {
 }
 
 function getSetupReadinessItems() {
-  const wsReady = !!(ws && ws.readyState === WebSocket.OPEN);
+  const wsReady = chatSessionReady();
   const headerConnection = getHeaderConnectionPresentation();
   const currentMode = getSetupModeMeta();
   const profile = getProfileSetupState();
