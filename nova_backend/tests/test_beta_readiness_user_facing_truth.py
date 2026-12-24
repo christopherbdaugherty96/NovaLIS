@@ -105,12 +105,14 @@ const vm = require("vm");
 const source = fs.readFileSync({source_path}, "utf8");
 const start = source.indexOf("function getSetupReadinessItems");
 const end = source.indexOf("function buildSetupReadinessSummary", start);
-const readinessSource = source.slice(start, end);
+const sessionStart = source.indexOf("function chatSessionReady");
+const sessionEnd = source.indexOf("function getHeaderConnectionPresentation", sessionStart);
+const readinessSource = source.slice(sessionStart, sessionEnd) + source.slice(start, end);
 const connectionStats = {stats_state};
 const context = {{
   WebSocket: {{ OPEN: 1 }},
   ws: {{ readyState: 1 }},
-  getHeaderConnectionPresentation: () => ({{ label: "Connected" }}),
+  getHeaderConnectionPresentation: () => ({{ label: "Initializing" }}),
   getSetupModeMeta: () => ({{ label: "Local", copy: "Local-first setup." }}),
   getProfileSetupState: () => ({{ hasIdentity: true, displayName: "" }}),
   getConnectionRuntimeItem: () => ({{ value: "Available", note: "Local model is ready." }}),
@@ -122,6 +124,13 @@ const context = {{
   openClawAgentState: {{ snapshot: {{}} }},
 }};
 vm.runInNewContext(readinessSource, context);
+const runtime = () => context.getSetupReadinessItems().find((item) => item.key === "runtime_connection");
+const assert = require("node:assert/strict");
+assert.equal(runtime().ready, false);
+assert.equal(runtime().status, "Initializing");
+context.ws.sessionReady = true;
+assert.equal(runtime().ready, true);
+assert.equal(runtime().status, "Connected");
 const provider = context.getSetupReadinessItems().find((item) => item.key === "provider_keys");
 process.stdout.write(JSON.stringify(provider));
 """
