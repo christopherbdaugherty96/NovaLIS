@@ -8,14 +8,14 @@ import json
 from contextlib import suppress
 
 import pytest
-from tests.browser.dashboard_routes import ORIGIN, install_dashboard_routes
+from tests.browser.dashboard_routes import ORIGIN, greet, install_dashboard_routes
 
 playwright = pytest.importorskip("playwright.sync_api")
 
 SETUP_NOTICE = "Weather is available, but no provider key is configured yet."
 
 
-def test_startup_weather_setup_renders_without_forecast(tmp_path):
+def test_weather_refresh_renders_setup_without_forecast(tmp_path):
     sent_frames = []
     received_frames = []
     browser_errors = []
@@ -48,6 +48,7 @@ def test_startup_weather_setup_renders_without_forecast(tmp_path):
                 received_frames.append(frame)
                 socket.send(json.dumps(frame))
 
+        greet(socket)
         socket.on_message(respond)
 
     def record_console(message):
@@ -65,6 +66,8 @@ def test_startup_weather_setup_renders_without_forecast(tmp_path):
             page.on("console", record_console)
             try:
                 page.goto(ORIGIN)
+                page.wait_for_function("chatSessionReady()")
+                page.locator("#btn-weather-refresh").dispatch_event("click")
                 widget = page.locator("#weather-widget")
                 playwright.expect(widget.locator(".weather-line")).to_have_text(SETUP_NOTICE)
                 playwright.expect(widget.locator(".weather-forecast, .weather-alerts, .confidence-badge")).to_have_count(0)

@@ -782,10 +782,13 @@ function renderWorkflowFocusWidget() {
   const next = $("workflow-focus-next");
   const showStepsBtn = $("btn-workflow-show-steps");
 
-  if (badge) badge.textContent = workflowFocusState.status || "Ready";
+  const ready = chatSessionReady();
+  if (badge) badge.textContent = ready ? workflowFocusState.status || "Ready" : "Initializing";
   if (copy) copy.textContent = workflowFocusState.copy || "Tell Nova what you want help with. It will respond, ask for context, or show supported next steps.";
   if (goal) goal.textContent = workflowFocusState.goal || "Start with something simple like \"Help me plan my day.\"";
-  if (now) now.textContent = workflowFocusState.now || "Nova is ready to help plan, research, explain, or review supported work.";
+  if (now) now.textContent = ready
+    ? workflowFocusState.now || "Nova is ready to help plan, research, explain, or review supported work."
+    : "Waiting for Nova to finish starting.";
   if (next) next.textContent = workflowFocusState.next || "Start with a request. Nova will return a result or ask for the context it needs.";
   if (showStepsBtn) showStepsBtn.disabled = !String(workflowFocusState.lastUserInput || "").trim();
 }
@@ -860,7 +863,7 @@ function safeWSSend(message, options = {}) {
   ) {
     return false;
   }
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
+  if (!chatSessionReady()) {
     if (queueIfUnavailable && message && typeof message === "object" && !Array.isArray(message)) {
       queueUserMessageForReconnect(message);
       scheduleWebSocketReconnect();
@@ -879,7 +882,7 @@ function safeWSSend(message, options = {}) {
   } catch (_) {
     if (queueIfUnavailable && payload && typeof payload === "object" && !Array.isArray(payload)) {
       queueUserMessageForReconnect(payload);
-      scheduleWebSocketReconnect();
+      ws.close();
     }
     return false;
   }

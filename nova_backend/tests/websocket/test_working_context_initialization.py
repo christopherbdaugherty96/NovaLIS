@@ -100,8 +100,12 @@ async def test_handshake_completes_while_cold_initialization_waits(monkeypatch, 
                 assert not _initialization_events(session_ledger)
                 await client.send("{")
                 release.set()
-                assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "chat"
-                assert json.loads(await asyncio.wait_for(client.recv(), 2))["type"] == "chat_done"
+                greeting = json.loads(await asyncio.wait_for(client.recv(), 2))
+                assert greeting["type"] == "chat" and greeting["message"].strip()
+                assert greeting.get("turn_id") is None
+                assert len(_initialization_events(session_ledger)) == 1
+                done = json.loads(await asyncio.wait_for(client.recv(), 2))
+                assert done["type"] == "chat_done" and done.get("turn_id") is None
                 print(f"loopback handshake={handshake:.6f}s, application ready={time.monotonic() - start:.3f}s")
                 error = json.loads(await asyncio.wait_for(client.recv(), 2))
                 assert error["code"] == "invalid_json"

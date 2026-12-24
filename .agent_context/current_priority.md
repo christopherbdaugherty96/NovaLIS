@@ -2,10 +2,10 @@
 
 ## Active checkpoint
 
-- **Only task** — desktop operational recovery on `codex/installed-launcher-recovery`. #573 merged at `8b609fb9` and verified. Leave #572 in draft.
-- **Verify** — installed shortcut startup, backend readiness, dashboard connection, stop and restart. Hosted tests cannot establish owner desktop acceptance.
-- **Next** — measure Windows idle, Nova without inference, direct Ollama and equivalent local inference through Nova on the owner's laptop.
-- **Limits** — preserve all HOLDs, approvals and spending controls. No live hosted calls, feature expansion or distribution.
+- **Only task** — desktop session readiness on `codex/desktop-session-readiness` from main `ba8bee0e`. Keep installed `5ac5d55e` for comparison.
+- **Verify** — wait for the audited session greeting and completion before dispatch. Keep regression evidence on the repair PR.
+- **Next** — review the repair. Installed shortcut startup, chat, shutdown and restart acceptance remain pending.
+- **Limits** — preserve #572, #576, all HOLDs and the 23-hour Hermes ceiling. No deployment or inference. Qwen requires resource gates and confirmed authorization.
 
 ## Standing decisions
 
