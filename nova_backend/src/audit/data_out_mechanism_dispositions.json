@@ -937,16 +937,6 @@
       "reason": "The launcher binds a discovered Piper path into the constrained child environment, but complete executable identity and locality proof remain F09 work."
     },
     {
-      "path": "scripts/stop_daemon.py",
-      "line": 95,
-      "column": 13,
-      "mechanism": "process_delegation",
-      "symbol": "subprocess.run",
-      "status": "unresolved",
-      "closure_family": "F05_non_ollama_delegation",
-      "reason": "Non-Ollama children and application handoffs require exact command/environment admission and truthful delegated outcomes."
-    },
-    {
       "path": "start_nova.sh",
       "line": 39,
       "column": 5,
