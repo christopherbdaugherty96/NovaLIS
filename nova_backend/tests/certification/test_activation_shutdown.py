@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows daemon")
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 # This temporary interpreter hook is scoped to the synthetic child only.
 ISOLATION = r"""
