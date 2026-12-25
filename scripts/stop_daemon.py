@@ -67,15 +67,19 @@ def _command_line_for_pid(pid: int) -> str | None:
         return None
 
 
+def _matches_admitted_args(args: list[str]) -> bool:
+    # Keep the exact command and both literal binds from build_backend_startup_plan.
+    return any(args == [
+        "-m", "uvicorn", "src.brain_server:app", "--host", host,
+        "--port", str(PORT), "--app-dir", str(BACKEND_DIR),
+    ] for host in ("127.0.0.1", "::1"))
+
+
 def _stop_pid(pid: int) -> bool:
     import psutil
 
     proc = psutil.Process(pid)
-    expected = [
-        "-m", "uvicorn", "src.brain_server:app", "--host", "127.0.0.1",
-        "--port", str(PORT), "--app-dir", str(BACKEND_DIR),
-    ]
-    if proc.cmdline()[1:] != expected or proc.username() != psutil.Process().username():
+    if not _matches_admitted_args(proc.cmdline()[1:]) or proc.username() != psutil.Process().username():
         return False
 
     if sys.platform == "win32":
