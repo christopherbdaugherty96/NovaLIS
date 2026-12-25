@@ -978,7 +978,6 @@ function renderMemoryOverviewWidget(data = {}) {
   if (pageSummary) pageSummary.textContent = summaryText || "Memory becomes durable only when you explicitly save it.";
   if (!summary || !tierRow || !linkedHost || !recentHost || !note) {
     renderPersonalLayerWidget();
-    requestWorkspaceHomeRefresh();
     return;
   }
 
@@ -1099,7 +1098,6 @@ function renderMemoryOverviewWidget(data = {}) {
     setMemoryCenterStatus(memoryCenterState.summary || "Memory is ready for explicit saves and review.");
   }
   renderMemoryCenterSurface();
-  requestWorkspaceHomeRefresh();
 }
 
 function renderMemoryListWidget(data = {}) {
@@ -2598,7 +2596,6 @@ function renderTrustPanel(data = {}) {
     }
   }
 
-  requestWorkspaceHomeRefresh();
   renderTrustCenterPage();
   renderSettingsPage();
 }
@@ -3407,7 +3404,6 @@ function renderTrustCenterPage() {
   }
 
   renderOperationalContextWidget();
-  requestOperationalContextRefresh();
 }
 
 function markExternalCall(label) {
