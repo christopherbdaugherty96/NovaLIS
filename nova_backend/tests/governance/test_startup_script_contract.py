@@ -117,6 +117,20 @@ def _isolated_stop_daemon(tmp_path, monkeypatch):
     return daemon
 
 
+def test_stop_matches_only_admitted_loopback_commands(tmp_path, monkeypatch):
+    daemon = _isolated_stop_daemon(tmp_path, monkeypatch)
+    args = ["-m", "uvicorn", "src.brain_server:app", "--host", "127.0.0.1",
+            "--port", str(daemon.PORT), "--app-dir", str(daemon.BACKEND_DIR)]
+    assert daemon._matches_admitted_args(args)
+    args[4] = "::1"
+    assert daemon._matches_admitted_args(args)
+    assert not daemon._matches_admitted_args(args + ["--reload"])
+    assert not daemon._matches_admitted_args(args[:-1] + [str(tmp_path)])
+    for host in ("0.0.0.0", "::", "localhost", "127.0.0.2"):
+        args[4] = host
+        assert not daemon._matches_admitted_args(args)
+
+
 def test_failed_stop_retains_pid(tmp_path, monkeypatch):
     daemon = _isolated_stop_daemon(tmp_path, monkeypatch)
     monkeypatch.setattr(daemon, "_stop_pid", lambda pid: False)

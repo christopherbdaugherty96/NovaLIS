@@ -188,6 +188,52 @@ else:
 log = logging.getLogger("nova")
 
 
+def _watch_windows_stop():
+    """Use the existing Uvicorn drain path even when launched without a console."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    import signal
+    import uvicorn
+    from ctypes import wintypes
+
+    # TestClient and other ASGI hosts may not own Uvicorn's signal handlers.
+    handler = signal.getsignal(signal.SIGINT)
+    server = getattr(handler, "__self__", None)
+    if not isinstance(server, uvicorn.Server) or handler != server.handle_exit:
+        return None
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateEventW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    # Session-local, default process ACL. Never trust a pre-created event.
+    ctypes.set_last_error(0)
+    handle = kernel.CreateEventW(None, True, False, rf"Local\NovaLIS-stop-{os.getpid()}")
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        kernel.CloseHandle(handle)
+        raise RuntimeError("Nova stop event already exists")
+
+    async def watch():
+        try:
+            while True:
+                result = kernel.WaitForSingleObject(handle, 0)
+                if result == 0:
+                    server.should_exit = True
+                    return
+                if result != 258:  # WAIT_TIMEOUT
+                    raise ctypes.WinError(ctypes.get_last_error())
+                await asyncio.sleep(0.5)
+        finally:
+            kernel.CloseHandle(handle)
+
+    return asyncio.create_task(watch())
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     reminder_delivery_started = False
@@ -213,9 +259,14 @@ async def _lifespan(_app: FastAPI):
     if sys.platform == "win32":
         await reminder_delivery_service.start()
         reminder_delivery_started = True
+    watcher = None
     try:
+        watcher = _watch_windows_stop()
         yield
     finally:
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
         if reminder_delivery_started:
             await reminder_delivery_service.stop()
         await openclaw_agent_scheduler.stop()
