@@ -29,6 +29,30 @@ def _initialization_events(ledger):
     ]
 
 
+def test_silent_widget_frames_do_not_record_user_turns(session_ledger, monkeypatch):
+    from starlette.testclient import TestClient
+
+    monkeypatch.setattr("src.llm.llm_manager.llm_manager.inference_blocked", True)
+    monkeypatch.setattr("src.llm.llm_manager.llm_manager.health_check", lambda: False)
+    with TestClient(brain_server.app).websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "chat"
+        assert ws.receive_json()["type"] == "chat_done"
+        for text in ("operational context", "workspace home"):
+            ws.send_json({"text": text, "silent_widget_refresh": True, "channel": "text", "invocation_source": "ui"})
+        ws.send_json({"text": "2 + 2", "turn_id": "manual"})
+        result = []
+        for _ in range(30):
+            frame = ws.receive_json()
+            if frame.get("turn_id") == "manual":
+                result.append(frame)
+                if frame["type"] == "chat_done":
+                    break
+        assert [item["type"] for item in result] == ["chat", "chat_done"]
+        assert result[0]["message"] == "4."
+    records = [json.loads(line) for line in session_ledger.path.read_text().splitlines()]
+    assert [row.get("source") for row in records if row.get("source") == "user_turn"] == ["user_turn"]
+
+
 def test_immediate_disconnect_after_accept_finishes_without_portal_cancellation(session_ledger):
     """Exercise the real route. Queue the disconnect in the same tick as accept."""
     start_records = list(_ACTIVE_WS_SESSIONS)

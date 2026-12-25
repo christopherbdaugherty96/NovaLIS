@@ -3184,12 +3184,13 @@ async def run_websocket_session(
             if not decision.blocked_by_policy and not decision.needs_clarification:
                 session_state["last_intent_family"] = decision.intent_family
                 session_state["last_mode"] = decision.mode.value
-            working_context.apply_user_turn(
-                text=text,
-                channel=invocation_source,
-                intent_family=decision.intent_family,
-            )
-            session_state["working_context"] = working_context.to_dict()
+            if not silent_widget_refresh:
+                working_context.apply_user_turn(
+                    text=text,
+                    channel=invocation_source,
+                    intent_family=decision.intent_family,
+                )
+                session_state["working_context"] = working_context.to_dict()
 
             if (
                 channel == "voice"

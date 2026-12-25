@@ -22,6 +22,7 @@ def dashboard():
         install_dashboard_routes(context, external)
         context.route_web_socket("**/*", connect)
         page = context.new_page()
+        page.clock.install()
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.add_init_script("""localStorage.setItem("nova_first_run_done", "1");
             localStorage.setItem("nova_active_page", "chat");""")
@@ -31,6 +32,31 @@ def dashboard():
         yield page, sockets, sent, page.locator("#chat-input")
         assert not errors
         assert not external
+
+
+def test_long_startup_does_not_trigger_widget_requests(dashboard):
+    page, sockets, sent, composer = dashboard
+    socket = sockets[0]
+    composer.fill("2 + 2")
+    composer.press("Enter")
+    page.clock.fast_forward(47000)
+    assert not sent
+    greet(socket)
+    page.wait_for_function("chatSessionReady()")
+    playwright.expect(composer).to_be_disabled()
+    assert len(sent) == 1 and sent[0]["text"] == "2 + 2"
+    turn = sent[0]["turn_id"]
+    with page.expect_response("**/api/trust/receipts*"):
+        socket.send(json.dumps({"type": "chat", "message": "4.", "turn_id": turn}))
+        socket.send(json.dumps({"type": "chat_done", "turn_id": turn}))
+    playwright.expect(composer).to_be_enabled()
+    socket.send(json.dumps({"type": "trust_status", "data": {"mode": "local"}}))
+    playwright.expect(page.locator("#chat-log .chat-assistant").filter(has_text="4.")).to_have_count(1)
+    page.clock.fast_forward(25000)
+    page.wait_for_function("trustState.mode === 'local'")
+    assert [frame for frame in sent if frame.get("type") != "ping"] == [sent[0]]
+    page.locator("#btn-workspace-home-refresh").dispatch_event("click")
+    assert sent[-1]["silent_widget_refresh"] and sent[-1]["text"] == "workspace home"
 
 
 def test_delayed_greeting_and_normal_turn(dashboard):
@@ -96,7 +122,6 @@ def test_stop_discards_queued_send_and_restarts_handshake(dashboard):
 
 def test_incomplete_greeting_times_out_without_sending(dashboard):
     page, sockets, sent, composer = dashboard
-    page.clock.install()
     page.evaluate("reconnectForStop()")
     page.wait_for_function("ws.readyState === WebSocket.OPEN")
     sockets[1].send(json.dumps({"type": "chat", "message": "Incomplete greeting"}))

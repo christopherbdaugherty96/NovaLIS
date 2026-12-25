@@ -388,7 +388,6 @@ function renderThreadMapWidget(data = {}) {
     listHost.appendChild(li);
   });
 
-  requestWorkspaceHomeRefresh();
   renderWorkspaceBoardPage();
 }
 
