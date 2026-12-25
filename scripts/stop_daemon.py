@@ -10,9 +10,7 @@ alone.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
-from contextlib import suppress
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -69,36 +67,45 @@ def _command_line_for_pid(pid: int) -> str | None:
         return None
 
 
+def _matches_admitted_args(args: list[str]) -> bool:
+    # Keep the exact command and both literal binds from build_backend_startup_plan.
+    return any(args == [
+        "-m", "uvicorn", "src.brain_server:app", "--host", host,
+        "--port", str(PORT), "--app-dir", str(BACKEND_DIR),
+    ] for host in ("127.0.0.1", "::1"))
+
+
 def _stop_pid(pid: int) -> bool:
     import psutil
 
     proc = psutil.Process(pid)
-    children = proc.children(recursive=True)
-    print(f"[Nova] Stopping backend (PID {pid})...")
-    try:
-        proc.terminate()
-    except psutil.NoSuchProcess:
-        return True
-    except psutil.AccessDenied:
-        if not proc.is_running():
-            return False
-    else:
-        for child in children:
-            with suppress(psutil.NoSuchProcess):
-                child.terminate()
-        _, alive = psutil.wait_procs([proc, *children], timeout=8)
-        for process in alive:
-            with suppress(psutil.NoSuchProcess):
-                process.kill()
-        return not psutil.wait_procs(alive, timeout=3)[1]
+    if not _matches_admitted_args(proc.cmdline()[1:]) or proc.username() != psutil.Process().username():
+        return False
 
-    result = subprocess.run(
-        ["taskkill", "/PID", str(pid), "/T", "/F"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    return result.returncode == 0
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel.OpenEventW.restype = wintypes.HANDLE
+        kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenEventW(0x0002, False, rf"Local\NovaLIS-stop-{pid}")  # EVENT_MODIFY_STATE
+        if not handle:
+            return False
+        try:
+            if not proc.is_running() or not kernel.SetEvent(handle):
+                return False
+        finally:
+            kernel.CloseHandle(handle)
+    else:
+        import signal
+        proc.send_signal(signal.SIGTERM)
+
+    try:
+        return proc.wait(timeout=60) in (0, None)
+    except psutil.TimeoutExpired:
+        return False
 
 
 def _cleanup_pid_file() -> None:
@@ -117,7 +124,7 @@ def stop_nova() -> int:
 
     try:
         return _stop_and_verify(psutil)
-    except (OSError, psutil.Error) as error:
+    except (OSError, RuntimeError, psutil.Error) as error:
         print(f"[Nova] ERROR: Cannot verify shutdown ({error}).", file=sys.stderr)
         return 1
 
@@ -126,6 +133,10 @@ def _stop_and_verify(psutil) -> int:
     stopped = set()
     pid = _pid_from_file()
     if pid is not None:
+        listener = _port_listener()
+        if listener and listener[0] != pid and psutil.pid_exists(pid):
+            print("[Nova] PID and listener disagree.", file=sys.stderr)
+            return 1
         command_line = _command_line_for_pid(pid)
         if command_line is None:
             if psutil.pid_exists(pid):
@@ -149,13 +160,16 @@ def _stop_and_verify(psutil) -> int:
                 file=sys.stderr,
             )
             return 1
-        if listener_pid in stopped or not _stop_pid(listener_pid):
+        if stopped or not _stop_pid(listener_pid):
             print(f"[Nova] Backend listener still present (PID {listener_pid}).", file=sys.stderr)
             return 1
         stopped.add(listener_pid)
 
     if stopped and (any(psutil.pid_exists(p) for p in stopped) or _port_listener() is not None):
         print("[Nova] Backend shutdown could not be verified.", file=sys.stderr)
+        return 1
+    if _pid_from_file() != pid:
+        print("[Nova] PID file changed during shutdown.", file=sys.stderr)
         return 1
     _cleanup_pid_file()
     if stopped:

@@ -2,10 +2,10 @@
 
 ## Active checkpoint
 
-- **Only task** — desktop session readiness on `codex/desktop-session-readiness` from main `ba8bee0e`. Keep installed `5ac5d55e` for comparison.
-- **Verify** — wait for the audited session greeting and completion before dispatch. Keep regression evidence on the repair PR.
-- **Next** — review the repair. Installed shortcut startup, chat, shutdown and restart acceptance remain pending.
-- **Limits** — preserve #572, #576, all HOLDs and the 23-hour Hermes ceiling. No deployment or inference. Qwen requires resource gates and confirmed authorization.
+- **Scope** — #577 readiness, #578 graceful stop and #579 delivery. Preserve installed `5ac5d55e` and prior trial evidence.
+- **Verify** — after integration, check the local measurement record before any launch. One reversible delivery and latency measurement was authorized, with no retries.
+- **Next** — use December 24 Qwen evidence to isolate the day-recall error. Keep governed personal memory as the product milestone.
+- **Limits** — permanent activation and inference remain on HOLD. Preserve #572, #576, spending controls and the 23-hour Hermes ceiling.
 
 ## Standing decisions
 
