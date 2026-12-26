@@ -12,9 +12,10 @@ from typing import Iterable
 
 from src.brain.task_understanding import SimpleTaskPlan, build_simple_task_plan
 
+# A factual summary alone needs history. Mixed requests still match explicit task cues.
 _TASK_LIKE_RE = re.compile(
     r"\b("
-    r"task|plan|planning|scene plan|summari[sz]e|summary|clarif(?:y|ication)|"
+    r"task|plan|planning|scene plan|clarif(?:y|ication)|"
     r"bounded|envelope|assumptions?|constraints?|next step|steps?|run scaffold|"
     r"turn this|convert this|make this"
     r")\b",
