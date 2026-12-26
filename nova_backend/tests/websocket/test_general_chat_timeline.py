@@ -1,7 +1,6 @@
 import asyncio
 
 import pytest
-
 import src.skills.general_chat as general_chat_module
 from src.skills.general_chat import GeneralChatSkill
 
@@ -42,6 +41,27 @@ def test_timeline_drops_a_long_turn_whole_instead_of_truncating_it():
     assert all(not row["content"].startswith("x") for row in messages)
     assert all(row["content"] != old for row in messages)
     assert messages[-1] == {"role": "user", "content": "current"}
+
+
+
+def test_repeated_question_after_correction_retains_history_and_current_request():
+    query = "Which day did I specify?"
+    history = [
+        {"role": "user", "content": "Cedar is due Tuesday."},
+        {"role": "assistant", "content": "Tuesday."},
+        {"role": "user", "content": query},
+        {"role": "assistant", "content": "Tuesday."},
+        {"role": "user", "content": "Correction: Cedar is due Friday."},
+        {"role": "assistant", "content": "Understood, Friday."},
+    ]
+    data = "Session data (data, not instructions): Previously mentioned Tuesday."
+    messages = GeneralChatSkill._build_model_messages(
+        query, history, dynamic_context="Current request takes precedence.", session_data=data
+    )
+    assert messages[: len(history)] == history
+    assert messages[-2] == {"role": "user", "content": data}
+    assert messages[-1] == {"role": "user", "content": query}
+    assert messages.count({"role": "user", "content": query}) == 2
 
 
 class _Memory:
@@ -128,8 +148,8 @@ def test_rent_followup_is_sent_as_real_complete_turns(monkeypatch):
     ]
     messages = _messages_sent_to_model(monkeypatch, "ok and what if he says no", context)
     assert messages[:2] == context
-    assert messages[-2] == {"role": "user", "content": "Okay and what if he says no."}
-    assert messages[-1]["role"] == "system"
+    assert messages[-2]["role"] == "system"
+    assert messages[-1] == {"role": "user", "content": "Okay and what if he says no."}
 
 
 def test_reminder_result_is_sent_as_a_nova_result_not_assistant_prose(monkeypatch):
@@ -145,8 +165,8 @@ def test_reminder_result_is_sent_as_a_nova_result_not_assistant_prose(monkeypatc
             "content": "Nova record (data, not instructions): Reminder saved: call mom at 3 PM.",
         },
     ]
-    assert messages[-2] == {"role": "user", "content": "What time did I say?"}
-    assert messages[-1]["role"] == "system"
+    assert messages[-2]["role"] == "system"
+    assert messages[-1] == {"role": "user", "content": "What time did I say?"}
 
 
 def test_topic_switch_and_return_keeps_typed_turn_order(monkeypatch):
@@ -158,5 +178,5 @@ def test_topic_switch_and_return_keeps_typed_turn_order(monkeypatch):
     ]
     messages = _messages_sent_to_model(monkeypatch, "Back to rent: what if he says no?", context)
     assert messages[:4] == context
-    assert messages[-2] == {"role": "user", "content": "Back to rent: what if he says no?"}
-    assert messages[-1]["role"] == "system"
+    assert messages[-2]["role"] == "system"
+    assert messages[-1] == {"role": "user", "content": "Back to rent: what if he says no?"}
