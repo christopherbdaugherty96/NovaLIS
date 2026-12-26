@@ -450,8 +450,20 @@ def test_general_chat_uses_nova_mode_guidance_for_brainstorming_prompt():
 
     assert result is not None
     assert result.success is True
-    assert "Communication style: Exploratory and grounded." in captured["messages"][-1]["content"]
-    assert "Keep the options easy to compare." in captured["messages"][-1]["content"]
+    assert captured["messages"][-1] == {
+        "role": "user",
+        "content": "Brainstorm three dashboard directions.",
+    }
+    guidance = [
+        message["content"]
+        for message in captured["messages"][:-1]
+        if message["role"] == "system"
+    ]
+    assert any(
+        "Communication style: Exploratory and grounded." in content
+        and "Keep the options easy to compare." in content
+        for content in guidance
+    )
     assert result.message.startswith("Here are a few grounded directions.")
 
 
