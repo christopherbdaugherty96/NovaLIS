@@ -149,6 +149,35 @@ def test_lightweight_acceptance_context_prompts_share_one_general_chat_timeline(
         assert "pending" in serialized
 
 
+
+def test_cedar_recall_current_question_is_final_user_message(monkeypatch):
+    prompts = (
+        "For this test, my imaginary project is called Cedar, its target day is Tuesday, "
+        "and its status is pending. Repeat those three details briefly.",
+        "What is the project's name?",
+        "Which day did I specify?",
+        "What is its current status?",
+        "Summarize all three project details in one sentence.",
+    )
+    calls = _run_session(monkeypatch, prompts)
+    assert len(calls) == len(prompts)
+    for call, query in zip(calls, prompts, strict=True):
+        messages = call["messages"]
+        assert messages[-1] == {"role": "user", "content": query}
+        assert messages.count({"role": "user", "content": query}) == 1
+        assert all(not row["content"].startswith("Session data") for row in messages if row["role"] == "system")
+
+    day_messages = calls[2]["messages"]
+    assert {"role": "user", "content": prompts[0]} in day_messages
+    assert {"role": "user", "content": prompts[1]} in day_messages
+    data = next(row for row in day_messages if row["content"].startswith("Session data"))
+    assert data["role"] == "user"
+    assert "Open question in thread: What is the project's name?" in data["content"]
+    assert "Cedar" in repr(day_messages)
+    assert "Tuesday" in repr(day_messages)
+    assert "pending" in repr(day_messages)
+
+
 def test_cedar_correction_reaches_model_after_deterministic_schedule_turn(monkeypatch):
     corrections = []
     monkeypatch.setattr(brain_server, "record_correction", corrections.append)
@@ -469,22 +498,23 @@ def test_real_session_routes_conversation_time_question_to_general_chat(monkeypa
     assert len(current_queries) == 1
 
 
-def test_real_session_places_per_turn_context_at_the_trailing_edge(monkeypatch):
+def test_real_session_places_per_turn_context_before_current_request(monkeypatch):
     calls = _run_session(
         monkeypatch,
         ["Help me prepare for a rent discussion.", "What if my landlord says no?"],
     )
 
     assert len(calls) == 2
-    assert [row["role"] for row in calls[0]["messages"]] == ["user", "system", "user"]
+    assert [row["role"] for row in calls[0]["messages"]] == ["system", "user", "user"]
     assert [row["role"] for row in calls[1]["messages"]] == [
         "user",
         "assistant",
-        "user",
         "system",
         "user",
+        "user",
     ]
-    assert calls[1]["messages"][0] == calls[0]["messages"][0]
+    assert calls[1]["messages"][0] == calls[0]["messages"][-1]
+    assert calls[1]["messages"][-1] == {"role": "user", "content": "What if my landlord says no?"}
 
 
 def test_real_session_keeps_stable_prompt_and_extends_prior_request_prefix(monkeypatch):
@@ -501,9 +531,10 @@ def test_real_session_keeps_stable_prompt_and_extends_prior_request_prefix(monke
     assert calls[0]["system_prompt"] == calls[1]["system_prompt"] == calls[2]["system_prompt"]
     for previous, current in zip(calls, calls[1:]):
         previous_messages = previous["messages"]
-        assert [row["role"] for row in previous_messages[-2:]] == ["system", "user"]
-        reusable_prefix = previous_messages[:-2]
+        assert [row["role"] for row in previous_messages[-3:]] == ["system", "user", "user"]
+        reusable_prefix = previous_messages[:-3]
         assert current["messages"][: len(reusable_prefix)] == reusable_prefix
+        assert current["messages"][len(reusable_prefix)] == previous_messages[-1]
     for call in calls:
         instruction_rows = [
             row
@@ -627,8 +658,8 @@ def test_history_budget_keeps_complete_question_answer_pairs():
 
     assert not any(row["content"] == "new question" for row in messages)
     assert not any(row["content"] == "old question" for row in messages)
-    assert messages[-2]["content"] == "current question"
-    assert messages[-1]["role"] == "system"
+    assert messages[-2]["role"] == "system"
+    assert messages[-1] == {"role": "user", "content": "current question"}
 
 
 @pytest.mark.parametrize("configured", [4096, 8192])
