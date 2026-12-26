@@ -64,3 +64,25 @@ def test_ambiguous_task_preview_preserves_clarification_needed():
     assert preview.plan.understanding.clarification_needed is True
     assert "Clarification needed: true" in preview.prompt_block
     assert "Ask one focused clarification" in preview.prompt_block
+
+
+def test_factual_summary_does_not_turn_session_data_into_a_task():
+    for query in ("Summarise our conversation.", "Give a summary of what I said.", "Summarize this."):
+        preview = build_task_understanding_preview(
+            query, session_context={"task": "Plan the launch and send email."}
+        )
+        assert not preview.enabled
+        assert preview.prompt_block == ""
+        assert preview.authority_effect == "none"
+
+
+def test_summary_with_planning_intent_stays_non_authorizing():
+    for query in ("Summarize our discussion and draft a plan.", "Give a summary and next steps."):
+        preview = build_task_understanding_preview(query)
+        assert preview.enabled
+        assert preview.plan is not None
+        assert not preview.plan.execution_performed
+        assert not preview.plan.authorization_granted
+        assert "Task envelope:" in preview.prompt_block
+        assert "Blocked actions:" in preview.prompt_block
+        assert preview.authority_effect == "none"

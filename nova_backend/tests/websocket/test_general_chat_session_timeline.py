@@ -131,6 +131,7 @@ def test_real_session_passes_saved_memory_to_the_followup_model_call(monkeypatch
 
 def test_lightweight_acceptance_context_prompts_share_one_general_chat_timeline(monkeypatch):
     prompts = (
+        "Explain the difference between RAM and computer storage in one sentence.",
         "For this test, my imaginary project is called Cedar, its target day is Tuesday, "
         "and its status is pending. Repeat those three details briefly.",
         "What is the project's name?",
@@ -142,12 +143,20 @@ def test_lightweight_acceptance_context_prompts_share_one_general_chat_timeline(
     calls = _run_session(monkeypatch, prompts)
 
     assert len(calls) == len(prompts)
-    for call in calls[1:]:
+    for call in calls[2:]:
         serialized = repr(call.get("messages") or [])
         assert "Cedar" in serialized
         assert "Tuesday" in serialized
         assert "pending" in serialized
 
+    summary = calls[-1]["messages"]
+    assert summary[-1] == {"role": "user", "content": prompts[-1]}
+    assert {"role": "user", "content": prompts[1]} in summary[:-1]
+    context = next(row for row in summary if row["content"].startswith("Session data"))
+    assert context["role"] == "user"
+    assert "Task understanding preview" not in context["content"]
+    assert "Allowed actions:" not in context["content"]
+    assert "non-executing task envelope" not in context["content"]
 
 
 def test_cedar_recall_current_question_is_final_user_message(monkeypatch):

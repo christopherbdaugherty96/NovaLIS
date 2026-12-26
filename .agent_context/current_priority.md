@@ -2,10 +2,10 @@
 
 ## Active checkpoint
 
-- **Scope** — #577 readiness, #578 graceful stop and #579 delivery. Preserve installed `5ac5d55e` and prior trial evidence.
-- **Verify** — after integration, check the local measurement record before any launch. One reversible delivery and latency measurement was authorized, with no retries.
-- **Next** — use December 24 Qwen evidence to isolate the day-recall error. Keep governed personal memory as the product milestone.
-- **Limits** — permanent activation and inference remain on HOLD. Preserve #572, #576, spending controls and the 23-hour Hermes ceiling.
+- **Scope** - Keep planning envelopes out of ordinary factual summaries while preserving explicit task previews.
+- **Evidence** - December 26 Cedar day recall passed. Turn six echoed planning instructions. The one-use run is spent.
+- **Next** - Review offline routing evidence and CI before any further acceptance decision. RAM explanation quality remains open.
+- **Limits** - Preserve installed `5dad879e`, isolated evidence, all inference and deployment HOLDs, #572, #576, spending controls and the 23-hour Hermes ceiling.
 
 ## Standing decisions
 
