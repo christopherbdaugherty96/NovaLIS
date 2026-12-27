@@ -57,12 +57,13 @@ class ResponseFormatter:
         mode: str = "casual",
         speakable_text: str = "",
         structured_data: dict[str, Any] | None = None,
+        summarize_paragraphs: bool = True,
     ) -> dict[str, Any]:
         user_message = cls.format(message, mode=mode)
         data = dict(structured_data or {})
         data.setdefault("structured_data", structured_data or {})
 
-        if cls._needs_executive_summary(user_message):
+        if (summarize_paragraphs or "\n" in user_message) and cls._needs_executive_summary(user_message):
             executive = cls._build_executive_summary(user_message)
             if executive:
                 user_message = (
