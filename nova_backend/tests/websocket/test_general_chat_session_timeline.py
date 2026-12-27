@@ -155,6 +155,7 @@ def test_lightweight_acceptance_context_prompts_share_one_general_chat_timeline(
     context = next(row for row in summary if row["content"].startswith("Session data"))
     assert context["role"] == "user"
     assert "Task understanding preview" not in context["content"]
+    assert prompts[0] not in context["content"]
     assert "Allowed actions:" not in context["content"]
     assert "non-executing task envelope" not in context["content"]
 
