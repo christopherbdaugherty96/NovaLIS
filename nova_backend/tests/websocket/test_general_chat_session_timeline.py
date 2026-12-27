@@ -762,3 +762,18 @@ def test_return_after_project_switch_and_history_rollover(monkeypatch):
     assert atlas in data(-1)
     assert birch not in data(-1)
     assert calls[-1]["messages"][-1] == {"role": "user", "content": prompts[-1]}
+
+
+
+def test_implicit_deadline_survives_rollover_only_for_its_topic(monkeypatch):
+    deadline = "I want it ready by Friday."
+    prompts = ["Project Atlas.", deadline] + ["Tell me more about Project Atlas."] * 12
+    prompts.append("Project Birch status is approved for Monday.")
+    calls = _run_session(monkeypatch, prompts)
+    assert len(calls) == len(prompts)
+    for index, expected in [(-2, True), (-1, False)]:
+        messages = calls[index]["messages"]
+        data = next(row for row in messages if row["content"].startswith("Session data"))
+        assert (f"User goal: {deadline}" in data["content"]) is expected
+        assert data["role"] == "user"
+        assert all("turn_topic" not in row for row in messages)

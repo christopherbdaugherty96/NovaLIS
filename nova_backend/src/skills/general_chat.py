@@ -1470,7 +1470,14 @@ class GeneralChatSkill(BaseSkill):
             summary = restored
         candidates = [
             row for row in entries
-            if row.get("role") == "user" and (not topic or tokens & cls._reference_tokens(row.get("content")))
+            if row.get("role") == "user" and (
+                not topic
+                or tokens & cls._reference_tokens(row.get("content"))
+                or (
+                    (origin := cls._stable_topic_hint(str(row.get("turn_topic") or "")))
+                    and not cls._summary_switched(origin, topic)
+                )
+            )
         ]
         user_goal = cls._clip_summary_text(str(summary.get("user_goal") or ""))
         if not prior and topic and not tokens.intersection(cls._reference_tokens(user_goal)):
