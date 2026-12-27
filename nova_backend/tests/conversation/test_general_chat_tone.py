@@ -945,7 +945,10 @@ def test_saved_topic_preserves_implicit_goal_without_relabeling_details():
              "open_question": "Which route?", "relevant_options": ["North", "South"]}
     build = GeneralChatSkill._build_summary_snapshot
     assert build([], session_state={"active_topic": "Project Atlas"}, existing=saved) == saved
-    assert build([], session_state={"active_topic": "Project Birch"}, existing=saved) == {"topic": "Project Birch"}
+    switched = build([], session_state={"active_topic": "Project Birch"}, existing=saved)
+    assert switched == {"topic": "Project Birch", "previous_goal": {
+        "topic": "Project Atlas", "user_goal": saved["user_goal"],
+    }}
     prompt = GeneralChatSkill()._build_conversational_prompt(
         "What is the status?", session_state={"active_topic": "Project Birch", "general_chat_summary": saved}
     )

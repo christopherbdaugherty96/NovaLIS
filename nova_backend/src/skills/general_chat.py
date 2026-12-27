@@ -1461,8 +1461,13 @@ class GeneralChatSkill(BaseSkill):
         tokens = cls._summary_subject(topic)
         prior = str(summary.get("topic") or "")
         switched = cls._summary_switched(prior, topic)
+        previous = summary.get("previous_goal") or {}
         if switched:
-            summary = {}
+            # Keep only one previous topic/goal pair inside the session summary.
+            # Never carry its options, questions or another nested snapshot.
+            restored = previous if not cls._summary_switched(str(previous.get("topic") or ""), topic) else {}
+            previous = {"topic": prior, "user_goal": summary["user_goal"]} if summary.get("user_goal") else {}
+            summary = restored
         candidates = [
             row for row in entries
             if row.get("role") == "user" and (not topic or tokens & cls._reference_tokens(row.get("content")))
@@ -1484,6 +1489,7 @@ class GeneralChatSkill(BaseSkill):
 
         built = {
             "topic": topic,
+            "previous_goal": previous,
             "user_goal": user_goal,
             "open_question": open_question,
             "relevant_options": relevant_options[: cls._SUMMARY_MAX_OPTIONS],
@@ -1523,13 +1529,6 @@ class GeneralChatSkill(BaseSkill):
         retained = entries[-cls._SUMMARY_RETAIN_CONTEXT_ENTRIES :]
         summary_entries = entries[:-cls._MAX_CONTEXT_TURNS]
         if session_state is not None:
-            # Keep the original bounded snapshot for an explicit return. Rendering
-            # selects a temporary summary from the newer thread's retained turns.
-            saved = session_state.get("general_chat_summary") or {}
-            prior = str(saved.get("topic") or "")
-            active = cls._stable_topic_hint(str(session_state.get("active_topic") or ""))
-            if cls._summary_switched(prior, active):
-                return retained
             session_state["general_chat_summary"] = cls._build_summary_snapshot(
                 summary_entries,
                 session_state=session_state,
