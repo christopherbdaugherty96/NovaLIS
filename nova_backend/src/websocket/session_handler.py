@@ -6926,7 +6926,13 @@ async def run_websocket_session(
                 correction_text = mediated_text[len("Correction:"):].strip()
                 if correction_text:
                     record_correction(correction_text)
-                # Keep the correction in the current session as well as the existing correction log.
+                # Immediate turns bypass the normal general-chat rollover.
+                if correction_text and hasattr(general_chat_skill, "roll_context_forward"):
+                    history = list(session_state.get("general_chat_context") or [])
+                    history.append({"role": "user", "content": mediated_text, "turn_topic": session_state.get("active_topic")})
+                    session_state["general_chat_context"] = general_chat_skill.roll_context_forward(
+                        history, session_state
+                    )
                 await _complete_immediate_turn("Okay. Correction noted.", remember_response=False)
                 continue
 
@@ -7196,7 +7202,9 @@ async def run_websocket_session(
                     if _PROJECT_CONTEXT_SEED_RE.search(mediated_text):
                         session_state["project_context_active"] = True
                     chat_context = list(session_state.get("general_chat_context") or [])
-                    chat_context.extend(new_turn)
+                    # Keep topic provenance local to the bounded chat history.
+                    chat_context.append({**new_turn[0], "turn_topic": session_state.get("active_topic")})
+                    chat_context.append(new_turn[1])
                     if hasattr(general_chat_skill, "roll_context_forward"):
                         session_state["general_chat_context"] = general_chat_skill.roll_context_forward(
                             chat_context,

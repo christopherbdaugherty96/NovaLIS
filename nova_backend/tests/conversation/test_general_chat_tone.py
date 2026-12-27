@@ -903,3 +903,53 @@ def test_general_chat_uses_summary_when_older_context_rolls_out():
     assert "- Topic: Nova dashboard" in captured["prompt"]
     assert "- User goal: I want to redesign Nova's dashboard for daily use." in captured["prompt"]
     assert "Earlier options still relevant" in captured["prompt"]
+
+
+def test_summary_goal_tracks_topic_without_mutating_saved_history():
+    skill = GeneralChatSkill()
+    old = "Explain how ocean tides work in winter."
+    goal = "The train departure is Friday at noon."
+    history = [{"role": "user", "content": text} for text in [old, goal] + ["Continue."] * 6]
+    state = {"active_topic": "train departure"}
+    prompt = skill._build_conversational_prompt("When is it?", context=history, session_state=state)
+    assert old not in prompt
+    assert f"User goal: {goal}" in prompt
+
+    saved = {"topic": "ocean tides", "user_goal": old}
+    state["general_chat_summary"] = saved
+    prompt = skill._build_conversational_prompt("When is it?", session_state=state)
+    assert old not in prompt
+    state["active_topic"] = "ocean tides"
+    assert old in skill._build_conversational_prompt("Back to ocean tides", session_state=state)
+    assert saved["user_goal"] == old
+    state["active_topic"] = "train departure in summer"
+    assert old not in skill._build_conversational_prompt("When is it?", session_state=state)
+
+
+def test_summary_goal_correction_and_budget():
+    skill = GeneralChatSkill()
+    state = {"active_topic": "train departure"}
+    history = [{"role": "user", "content": text} for text in (
+        "The train departure is Friday at noon.",
+        "Correction: the train departure is Monday." + " extra" * 60,
+    )]
+    summary = skill._build_summary_snapshot(history, session_state=state)
+    assert "Monday" in summary["user_goal"]
+    assert len(summary["user_goal"]) <= skill._SUMMARY_MAX_FIELD_CHARS
+    assert not skill._build_summary_snapshot([]).get("user_goal")
+
+
+
+def test_saved_topic_preserves_implicit_goal_without_relabeling_details():
+    saved = {"topic": "Project Atlas", "user_goal": "I want it ready by Friday.",
+             "open_question": "Which route?", "relevant_options": ["North", "South"]}
+    build = GeneralChatSkill._build_summary_snapshot
+    assert build([], session_state={"active_topic": "Project Atlas"}, existing=saved) == saved
+    switched = build([], session_state={"active_topic": "Project Birch"}, existing=saved)
+    assert switched == {"topic": "Project Birch", "previous_goal": {
+        "topic": "Project Atlas", "user_goal": saved["user_goal"],
+    }}
+    prompt = GeneralChatSkill()._build_conversational_prompt(
+        "What is the status?", session_state={"active_topic": "Project Birch", "general_chat_summary": saved}
+    )
+    assert "Which route?" not in prompt and "North" not in prompt and "Friday" not in prompt

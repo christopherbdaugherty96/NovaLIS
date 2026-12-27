@@ -2,9 +2,9 @@
 
 ## Active checkpoint
 
-- **Scope** - Keep planning envelopes out of ordinary factual summaries while preserving explicit task previews.
-- **Evidence** - December 26 Cedar day recall passed. Turn six echoed planning instructions. The one-use run is spent.
-- **Next** - Review offline routing evidence and CI before any further acceptance decision. RAM explanation quality remains open.
+- **Scope** - Suppress unrelated historical goals in chat summaries and current-thread hints.
+- **Evidence** - The consumed Cedar run recalled Tuesday but mixed the RAM topic into the summary. The initial repetition error remains unexplained.
+- **Next** - Review the offline topic and correction tests and CI. No further inference is authorized.
 - **Limits** - Preserve installed `5dad879e`, isolated evidence, all inference and deployment HOLDs, #572, #576, spending controls and the 23-hour Hermes ceiling.
 
 ## Standing decisions

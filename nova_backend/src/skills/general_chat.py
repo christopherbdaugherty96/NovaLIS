@@ -916,6 +916,9 @@ class GeneralChatSkill(BaseSkill):
         conversation_context = SessionConversationContext.from_session_state(state)
         rewrite_kind = self._rewrite_request_kind(normalized_query)
         active_topic = self._stable_topic_hint(str(state.get("active_topic") or "")) or self._stable_topic_hint(conversation_context.topic)
+        prior_topic = str((state.get("general_chat_summary") or {}).get("topic") or "")
+        if self._summary_switched(prior_topic, active_topic):
+            conversation_context = SessionConversationContext.from_session_state({**state, "general_chat_summary": {}})
         if (
             active_topic
             and conversation_context.topic
@@ -928,7 +931,8 @@ class GeneralChatSkill(BaseSkill):
         project_thread = str(state.get("project_thread_active") or "").strip()
         if project_thread:
             hints.append(f"Active project thread: {project_thread}")
-        if conversation_context.user_goal:
+        # Legacy goals belong in the topic-checked summary, never as a second current goal.
+        if conversation_context.user_goal and (state.get("conversation_context") or {}).get("user_goal"):
             hints.append(f"Current thread goal: {self._clip_summary_text(conversation_context.user_goal)}")
         if conversation_context.open_question and conversation_context.open_question.lower() != normalized_query.lower():
             hints.append(f"Open question in thread: {self._clip_summary_text(conversation_context.open_question)}")
@@ -987,10 +991,10 @@ class GeneralChatSkill(BaseSkill):
 
         summary_data = dict(state.get("general_chat_summary") or {})
         older_entries = context_entries[:-self._MAX_CONTEXT_TURNS]
-        if older_entries:
+        if older_entries or summary_data:
             summary_data = self._build_summary_snapshot(
                 older_entries,
-                session_state=state,
+                session_state={"active_topic": active_topic},
                 existing=summary_data,
             )
         summary_text = self._format_conversation_summary(summary_data)
@@ -1427,6 +1431,20 @@ class GeneralChatSkill(BaseSkill):
         return []
 
     @classmethod
+    def _summary_subject(cls, topic: str) -> set[str]:
+        # Reference roots remove the final s from "status".
+        return cls._reference_tokens(topic) - {
+            "i", "my", "me", "is", "its", "in", "on", "to", "how", "about",
+            "project", "statu", "current", "tell", "more", "back", "was",
+        }
+
+    @classmethod
+    def _summary_switched(cls, prior: str, active: str) -> bool:
+        if not prior or not active or prior.casefold() == active.casefold():
+            return False
+        return cls._summary_subject(prior).isdisjoint(cls._summary_subject(active))
+
+    @classmethod
     def _build_summary_snapshot(
         cls,
         entries: list[dict],
@@ -1437,13 +1455,48 @@ class GeneralChatSkill(BaseSkill):
         summary = dict(existing or {})
         state = session_state or {}
 
-        topic = cls._clip_summary_text(str(summary.get("topic") or "")) or cls._stable_topic_hint(str(state.get("active_topic") or ""))
-        user_goal = cls._clip_summary_text(str(summary.get("user_goal") or "")) or cls._extract_summary_user_goal(entries)
+        topic = cls._stable_topic_hint(str(state.get("active_topic") or "")) or cls._clip_summary_text(
+            str(summary.get("topic") or "")
+        )
+        tokens = cls._summary_subject(topic)
+        prior = str(summary.get("topic") or "")
+        switched = cls._summary_switched(prior, topic)
+        previous = summary.get("previous_goal") or {}
+        if switched:
+            # Keep only one previous topic/goal pair inside the session summary.
+            # Never carry its options, questions or another nested snapshot.
+            restored = previous if not cls._summary_switched(str(previous.get("topic") or ""), topic) else {}
+            previous = {"topic": prior, "user_goal": summary["user_goal"]} if summary.get("user_goal") else {}
+            summary = restored
+        candidates = [
+            row for row in entries
+            if row.get("role") == "user" and (
+                not topic
+                or tokens & cls._reference_tokens(row.get("content"))
+                or (
+                    (origin := cls._stable_topic_hint(str(row.get("turn_topic") or "")))
+                    and not cls._summary_switched(origin, topic)
+                )
+            )
+        ]
+        user_goal = cls._clip_summary_text(str(summary.get("user_goal") or ""))
+        if not prior and topic and not tokens.intersection(cls._reference_tokens(user_goal)):
+            user_goal = ""
+        for row in reversed(candidates):
+            text = str(row.get("content") or "").strip()
+            if text.lower().startswith("correction:"):
+                user_goal = cls._clip_summary_text(text)
+                break
+        user_goal = user_goal or cls._extract_summary_user_goal(candidates)
+        # Do not attach the previous thread's questions or options to a new subject.
+        if switched:
+            entries = []
         open_question = cls._extract_summary_open_question(entries) or cls._clip_summary_text(str(summary.get("open_question") or ""))
         relevant_options = cls._extract_summary_options(entries) or list(summary.get("relevant_options") or [])
 
         built = {
             "topic": topic,
+            "previous_goal": previous,
             "user_goal": user_goal,
             "open_question": open_question,
             "relevant_options": relevant_options[: cls._SUMMARY_MAX_OPTIONS],
