@@ -1885,7 +1885,7 @@ class GeneralChatSkill(BaseSkill):
                 explicit_depth=explicit_depth,
                 presentation_preference=presentation_preference,
             )
-            payload = self.formatter.format_payload(text, mode=mode)
+            payload = self.formatter.format_payload(text, mode=mode, summarize_paragraphs=False)
             text = payload["user_message"]
             conversation_context = self._next_conversation_context(
                 query=normalized_query,
@@ -2088,7 +2088,7 @@ class GeneralChatSkill(BaseSkill):
             presentation_preference=str(current_conversation.get("presentation_preference") or ""),
             last_answer_kind=str(current_conversation.get("last_answer_kind") or ""),
         )
-        payload = self.formatter.format_payload(local_message, mode=mode)
+        payload = self.formatter.format_payload(local_message, mode=mode, summarize_paragraphs=False)
         local.message = payload["user_message"]
         if initiative.get("allow_clarification"):
             session_state["last_clarification_turn"] = session_state.get("turn_count", 0)

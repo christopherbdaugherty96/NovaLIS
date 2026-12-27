@@ -41,13 +41,20 @@ class _ReminderStore:
 
 
 def _run_session(
-    monkeypatch, prompts, *, relevant_memory=None, use_real_governed_memory=False, use_real_gate=False
+    monkeypatch,
+    prompts,
+    *,
+    relevant_memory=None,
+    use_real_governed_memory=False,
+    use_real_gate=False,
+    model_reply="A grounded answer.",
+    ws=None,
 ):
     captured = []
 
     def fake_generate_chat(*args, **kwargs):
         captured.append(dict(kwargs))
-        return "A grounded answer."
+        return model_reply
 
     async def fake_invoke(*args, **kwargs):
         if use_real_governed_memory and len(args) >= 3 and args[1] == 61:
@@ -103,7 +110,8 @@ def _run_session(
                 else (relevant_memory or [])
             ),
         )
-    ws = _ScriptedWebSocket(list(prompts))
+    if ws is None:
+        ws = _ScriptedWebSocket(list(prompts))
     with patch("src.skills.general_chat.generate_chat", side_effect=fake_generate_chat):
         asyncio.run(brain_server.websocket_endpoint(ws))
     return captured
@@ -777,3 +785,16 @@ def test_implicit_deadline_survives_rollover_only_for_its_topic(monkeypatch):
         assert (f"User goal: {deadline}" in data["content"]) is expected
         assert data["role"] == "user"
         assert all("turn_topic" not in row for row in messages)
+
+
+def test_plain_chat_paragraph_is_not_repeated_in_reply_or_history(monkeypatch):
+    paragraph = (
+        "The orchard is north of the station. The trail starts at the wooden gate. "
+        "Visitors can follow the blue markers through the meadow. The walk takes ten minutes."
+    )
+    prompts = ["Describe the trail.", "How long is the walk?"]
+    ws = _ScriptedWebSocket(prompts.copy())
+    calls = _run_session(monkeypatch, prompts, model_reply=paragraph, ws=ws)
+    assert len(calls) == 2
+    assert _chat_messages(ws)[-2] == paragraph
+    assert {"role": "assistant", "content": paragraph} in calls[-1]["messages"]
