@@ -937,3 +937,16 @@ def test_summary_goal_correction_and_budget():
     assert "Monday" in summary["user_goal"]
     assert len(summary["user_goal"]) <= skill._SUMMARY_MAX_FIELD_CHARS
     assert not skill._build_summary_snapshot([]).get("user_goal")
+
+
+
+def test_saved_topic_preserves_implicit_goal_without_relabeling_details():
+    saved = {"topic": "Project Atlas", "user_goal": "I want it ready by Friday.",
+             "open_question": "Which route?", "relevant_options": ["North", "South"]}
+    build = GeneralChatSkill._build_summary_snapshot
+    assert build([], session_state={"active_topic": "Project Atlas"}, existing=saved) == saved
+    assert build([], session_state={"active_topic": "Project Birch"}, existing=saved) == {"topic": "Project Birch"}
+    prompt = GeneralChatSkill()._build_conversational_prompt(
+        "What is the status?", session_state={"active_topic": "Project Birch", "general_chat_summary": saved}
+    )
+    assert "Which route?" not in prompt and "North" not in prompt and "Friday" not in prompt

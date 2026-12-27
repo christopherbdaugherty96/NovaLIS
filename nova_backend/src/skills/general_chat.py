@@ -916,6 +916,9 @@ class GeneralChatSkill(BaseSkill):
         conversation_context = SessionConversationContext.from_session_state(state)
         rewrite_kind = self._rewrite_request_kind(normalized_query)
         active_topic = self._stable_topic_hint(str(state.get("active_topic") or "")) or self._stable_topic_hint(conversation_context.topic)
+        prior_topic = str((state.get("general_chat_summary") or {}).get("topic") or "")
+        if self._summary_switched(prior_topic, active_topic):
+            conversation_context = SessionConversationContext.from_session_state({**state, "general_chat_summary": {}})
         if (
             active_topic
             and conversation_context.topic
@@ -1428,6 +1431,20 @@ class GeneralChatSkill(BaseSkill):
         return []
 
     @classmethod
+    def _summary_subject(cls, topic: str) -> set[str]:
+        # Reference roots remove the final s from "status".
+        return cls._reference_tokens(topic) - {
+            "i", "my", "me", "is", "its", "in", "on", "to", "how", "about",
+            "project", "statu", "current", "tell", "more", "back", "was",
+        }
+
+    @classmethod
+    def _summary_switched(cls, prior: str, active: str) -> bool:
+        if not prior or not active or prior.casefold() == active.casefold():
+            return False
+        return cls._summary_subject(prior).isdisjoint(cls._summary_subject(active))
+
+    @classmethod
     def _build_summary_snapshot(
         cls,
         entries: list[dict],
@@ -1441,14 +1458,17 @@ class GeneralChatSkill(BaseSkill):
         topic = cls._stable_topic_hint(str(state.get("active_topic") or "")) or cls._clip_summary_text(
             str(summary.get("topic") or "")
         )
-        # An earlier request is evidence for this topic only when the two share a subject.
-        tokens = cls._reference_tokens(topic) - {"i", "my", "me", "is", "its", "in", "on", "to", "how", "about"}
+        tokens = cls._summary_subject(topic)
+        prior = str(summary.get("topic") or "")
+        switched = cls._summary_switched(prior, topic)
+        if switched:
+            summary = {}
         candidates = [
             row for row in entries
             if row.get("role") == "user" and (not topic or tokens & cls._reference_tokens(row.get("content")))
         ]
         user_goal = cls._clip_summary_text(str(summary.get("user_goal") or ""))
-        if topic and not tokens.intersection(cls._reference_tokens(user_goal)):
+        if not prior and topic and not tokens.intersection(cls._reference_tokens(user_goal)):
             user_goal = ""
         for row in reversed(candidates):
             text = str(row.get("content") or "").strip()
@@ -1456,6 +1476,9 @@ class GeneralChatSkill(BaseSkill):
                 user_goal = cls._clip_summary_text(text)
                 break
         user_goal = user_goal or cls._extract_summary_user_goal(candidates)
+        # Do not attach the previous thread's questions or options to a new subject.
+        if switched:
+            entries = []
         open_question = cls._extract_summary_open_question(entries) or cls._clip_summary_text(str(summary.get("open_question") or ""))
         relevant_options = cls._extract_summary_options(entries) or list(summary.get("relevant_options") or [])
 
@@ -1500,6 +1523,13 @@ class GeneralChatSkill(BaseSkill):
         retained = entries[-cls._SUMMARY_RETAIN_CONTEXT_ENTRIES :]
         summary_entries = entries[:-cls._MAX_CONTEXT_TURNS]
         if session_state is not None:
+            # Keep the original bounded snapshot for an explicit return. Rendering
+            # selects a temporary summary from the newer thread's retained turns.
+            saved = session_state.get("general_chat_summary") or {}
+            prior = str(saved.get("topic") or "")
+            active = cls._stable_topic_hint(str(session_state.get("active_topic") or ""))
+            if cls._summary_switched(prior, active):
+                return retained
             session_state["general_chat_summary"] = cls._build_summary_snapshot(
                 summary_entries,
                 session_state=session_state,

@@ -733,3 +733,26 @@ def test_personal_project_status_turn_stays_grounded_in_user_history(monkeypatch
         assert all("Cap 64 P5 live signoff" not in row["content"] for row in call["messages"])
     assert any(row["role"] == "user" and row["content"] == original for row in calls[-1]["messages"])
     assert any(row["role"] == "user" and row["content"] == followup for row in calls[-1]["messages"])
+
+
+
+def test_return_after_project_switch_and_history_rollover(monkeypatch):
+    atlas = "Project Atlas status is pending until Friday."
+    birch = "Project Birch status is approved for Monday."
+    prompts = [
+        atlas, *(["Tell me more about Project Atlas."] * 6),
+        birch, *(["Tell me more about Project Birch."] * 7),
+        "Back to Project Atlas, what was its status?",
+    ]
+    calls = _run_session(monkeypatch, prompts)
+    assert len(calls) == len(prompts)
+
+    def data(index):
+        return next(row["content"] for row in calls[index]["messages"] if row["content"].startswith("Session data"))
+
+    assert atlas not in data(7)
+    assert atlas not in data(-2)
+    assert birch in data(-2)
+    assert atlas in data(-1)
+    assert birch not in data(-1)
+    assert calls[-1]["messages"][-1] == {"role": "user", "content": prompts[-1]}
