@@ -2,10 +2,10 @@
 
 ## Active checkpoint
 
-- **Scope** - Suppress unrelated historical goals in chat summaries and current-thread hints.
-- **Evidence** - The consumed Cedar run recalled Tuesday but mixed the RAM topic into the summary. The initial repetition error remains unexplained.
-- **Next** - Review the offline topic and correction tests and CI. No further inference is authorized.
-- **Limits** - Preserve installed `5dad879e`, isolated evidence, all inference and deployment HOLDs, #572, #576, spending controls and the 23-hour Hermes ceiling.
+- **Scope** - Preserve the [local conversation baseline](../docs/decisions/2026-12-27-local-conversation-baseline.md). Audit governed memory continuity offline.
+- **Evidence** - Reviewed release `e2cd23a3` passed one isolated native send and cleanup. The final shortcut passed configuration checks only.
+- **Next** - Check explicit correction and recall after a process restart using a synthetic isolated store. Keep session-only corrections separate.
+- **Limits** - No live tests, migration, production edits or feature activation. Preserve all existing HOLDs, #572, #576, spending controls and the 23-hour Hermes ceiling.
 
 ## Standing decisions
 
