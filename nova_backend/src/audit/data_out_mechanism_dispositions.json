@@ -356,8 +356,8 @@
     },
     {
       "path": "nova_backend/src/executors/os_diagnostics_executor.py",
-      "line": 1479,
-      "column": 15,
+      "line": 1491,
+      "column": 19,
       "mechanism": "storage_diagnostic",
       "symbol": "shutil.disk_usage",
       "status": "unresolved",

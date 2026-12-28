@@ -2975,7 +2975,7 @@ function connectWebSocket() {
         renderSearchWidget(msg.data);
         break;
       case "system":
-        morningState.system = formatSystemSummary(msg.data || {}, msg.summary || "System status ready.");
+        morningState.system = formatSystemSummary(msg.data, msg.summary);
         renderMorningPanel();
         renderHomeLaunchWidget();
         renderOperatorHealthWidget(msg.data || {});
@@ -3203,6 +3203,7 @@ function connectWebSocket() {
   ws.onclose = () => {
     clearTimeout(socket.startupTimeout);
     if (ws !== socket) return;
+    invalidateSystemReading();
     const pending = queuedUserMessages.find((item) => item.turn_id === activeManualTurnId);
     queuedUserMessages = [];
     if (pending) {

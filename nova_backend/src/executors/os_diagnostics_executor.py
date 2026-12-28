@@ -37,7 +37,9 @@ class OSDiagnosticsExecutor:
         if resource_state is None:
             try:
                 disk = shutil.disk_usage(OSDiagnosticsExecutor._disk_root())
-                disk_percent = (disk.used / disk.total) * 100.0 if disk.total else 0.0
+                if disk.total <= 0:
+                    raise ValueError("Missing disk capacity")
+                disk_percent = (disk.used / disk.total) * 100.0
                 resource_state = OSDiagnosticsExecutor._health_state(
                     float(psutil.cpu_percent(interval=0.0)),
                     float(psutil.virtual_memory().percent),
@@ -806,39 +808,48 @@ class OSDiagnosticsExecutor:
             return "unknown", "Policy draft status unavailable.", 0, 0, 0, 0, 0
 
     @staticmethod
-    def _ledger_status_details() -> tuple[str, int, str]:
+    def _ledger_status_details() -> tuple[str, int | None, str]:
         try:
             from src.ledger.writer import LEDGER_PATH
 
             path = Path(LEDGER_PATH)
             if not path.exists():
-                return "ok", 0, "None"
+                return "unavailable", None, "None"
 
             today = datetime.now(timezone.utc).date()
             entries_today = 0
             last_event = "None"
 
-            for raw_line in OSDiagnosticsExecutor._read_ledger_tail_lines(path):
+            records = OSDiagnosticsExecutor._read_ledger_tail_records(path)
+            partial = bool(records and records[0][0] > 0)
+            for _, raw_line in records:
                 line = raw_line.strip()
                 if not line:
                     continue
                 try:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
-                    continue
+                    return "invalid", None, "Unknown"
+                if not isinstance(entry, dict) or not str(entry.get("event_type") or "").strip():
+                    return "invalid", None, "Unknown"
                 event_type = str(entry.get("event_type") or "").strip() or "UNKNOWN"
                 last_event = event_type
                 raw_ts = str(entry.get("timestamp_utc") or "").strip()
                 try:
                     timestamp = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
                 except ValueError:
-                    continue
+                    return "invalid", None, "Unknown"
+                if timestamp.tzinfo is None:
+                    return "invalid", None, "Unknown"
                 if timestamp.astimezone(timezone.utc).date() == today:
                     entries_today += 1
 
-            return "ok", entries_today, last_event
+            if partial:
+                return "partial", None, last_event
+            # Parsing even the entire file does not authenticate its chain.
+            return "not_verified", entries_today, last_event
         except Exception:
-            return "unavailable", 0, "Unknown"
+            return "unavailable", None, "Unknown"
 
     @staticmethod
     def _network_status() -> tuple[str, int, str]:
@@ -1476,24 +1487,31 @@ class OSDiagnosticsExecutor:
         )
 
     def execute(self, request) -> ActionResult:
-        disk = shutil.disk_usage(self._disk_root())
-        memory = psutil.virtual_memory()
-        swap = psutil.swap_memory()
-        cpu_percent = round(float(psutil.cpu_percent(interval=0.12)), 1)
-        uptime_seconds = max(0, int(time.time() - float(psutil.boot_time())))
-        process_count = len(psutil.pids())
-        network_status, active_interfaces, network_note = self._network_status()
-        disk_total_gb = round(disk.total / (1024 ** 3), 2)
-        disk_used_gb = round(disk.used / (1024 ** 3), 2)
-        disk_free_gb = round(disk.free / (1024 ** 3), 2)
-        disk_percent = round((disk.used / disk.total) * 100.0, 1) if disk.total else 0.0
-        memory_total_gb = round(memory.total / (1024 ** 3), 2)
-        memory_used_gb = round(memory.used / (1024 ** 3), 2)
-        memory_available_gb = round(memory.available / (1024 ** 3), 2)
-        memory_percent = round(float(memory.percent), 1)
-        swap_total_gb = round(swap.total / (1024 ** 3), 2)
-        swap_used_gb = round(swap.used / (1024 ** 3), 2)
-        swap_percent = round(float(swap.percent), 1)
+        try:
+            disk = shutil.disk_usage(self._disk_root())
+            memory = psutil.virtual_memory()
+            swap = psutil.swap_memory()
+            cpu_percent = round(float(psutil.cpu_percent(interval=0.12)), 1)
+            uptime_seconds = max(0, int(time.time() - float(psutil.boot_time())))
+            process_count = len(psutil.pids())
+            network_status, active_interfaces, network_note = self._network_status()
+            disk_total_gb = round(disk.total / (1024 ** 3), 2)
+            disk_used_gb = round(disk.used / (1024 ** 3), 2)
+            disk_free_gb = round(disk.free / (1024 ** 3), 2)
+            if disk.total <= 0 or memory.total <= 0:
+                raise ValueError("Missing resource capacity")
+            disk_percent = round((disk.used / disk.total) * 100.0, 1)
+            memory_total_gb = round(memory.total / (1024 ** 3), 2)
+            memory_used_gb = round(memory.used / (1024 ** 3), 2)
+            memory_available_gb = round(memory.available / (1024 ** 3), 2)
+            memory_percent = round(float(memory.percent), 1)
+            swap_total_gb = round(swap.total / (1024 ** 3), 2)
+            swap_used_gb = round(swap.used / (1024 ** 3), 2)
+            swap_percent = round(float(swap.percent), 1)
+            if not all(0 <= value <= 100 for value in (cpu_percent, memory_percent, disk_percent)):
+                raise ValueError("Invalid resource reading")
+        except (OSError, psutil.Error, AttributeError, TypeError, ValueError, OverflowError):
+            return ActionResult.failure("System status unavailable right now.", request_id=request.request_id)
         resource_health_state = self._health_state(cpu_percent, memory_percent, disk_percent)
         capability_truth_entries = self._capability_truth_entries()
         enabled_capability_ids = [

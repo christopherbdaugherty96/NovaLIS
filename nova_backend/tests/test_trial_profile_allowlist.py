@@ -39,6 +39,7 @@ def test_default_profile_remains_unchanged(monkeypatch):
         ("send an email to Sam", 64, "Email drafting"),
         ("open youtube.com", 17, "Opening websites"),
         ("turn the volume up", 19, "Volume control"),
+        ("system status", 32, "System diagnostics"),
     ),
 )
 def test_disabled_trial_requests_return_fixed_unavailable_response(
