@@ -851,7 +851,14 @@ function updateWorkflowFocusFromError(message) {
   renderWorkflowFocusWidget();
 }
 
+function invalidateSystemReading() {
+  morningState.system = "System status unavailable right now.";
+  renderMorningPanel();
+}
+
 function safeWSSend(message, options = {}) {
+  // A denied or dropped refresh may never deliver a system frame.
+  if (message && message.text === "system status") invalidateSystemReading();
   const queueIfUnavailable = Boolean(options && options.queueIfUnavailable);
   const payload = (message && typeof message === "object" && !Array.isArray(message)) ? { ...message } : message;
   if (

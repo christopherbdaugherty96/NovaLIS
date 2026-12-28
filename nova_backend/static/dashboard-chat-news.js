@@ -3203,6 +3203,7 @@ function connectWebSocket() {
   ws.onclose = () => {
     clearTimeout(socket.startupTimeout);
     if (ws !== socket) return;
+    invalidateSystemReading();
     const pending = queuedUserMessages.find((item) => item.turn_id === activeManualTurnId);
     queuedUserMessages = [];
     if (pending) {

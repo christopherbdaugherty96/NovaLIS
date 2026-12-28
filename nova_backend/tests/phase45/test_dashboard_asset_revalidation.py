@@ -12,7 +12,7 @@ def test_changed_dashboard_scripts_have_content_versioned_urls():
     html = brain_server.INDEX_HTML.read_text(encoding="utf-8")
     frontend = Path(__file__).resolve().parents[3] / "Nova-Frontend-Dashboard" / "index.html"
     assert frontend.read_text(encoding="utf-8") == html
-    for name in ("dashboard.js", "dashboard-chat-news.js"):
+    for name in ("dashboard.js", "dashboard-chat-news.js", "dashboard-control-center.js"):
         digest = hashlib.sha256((brain_server.STATIC_DIR / name).read_bytes()).hexdigest()[:16]
         assert f'/static/{name}?v={digest}' in html
 

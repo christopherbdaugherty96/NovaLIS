@@ -13,6 +13,7 @@ def test_system_panel_refresh():
         {"cpu_percent": 0, "memory_percent": 42, "disk_percent": 71},
         {"cpu_percent": 18, "memory_percent": None, "disk_percent": 72},
         {},
+        {"cpu_percent": 10, "memory_percent": 0, "disk_percent": 0},
     ]
 
     def socket_handler(socket):
@@ -24,6 +25,9 @@ def test_system_panel_refresh():
             if message.get("text") == "system status":
                 assert message["silent_widget_refresh"]
                 sends.append(message)
+                if len(sends) > len(readings):
+                    socket.close()
+                    return
                 socket.send(json.dumps({"type": "system", "data": readings[len(sends) - 1]}))
 
         socket.on_message(receive)
@@ -40,6 +44,8 @@ def test_system_panel_refresh():
         for index, parts in enumerate([
             ["CPU 0%", "Memory 42%", "Disk 71%"],
             ["CPU 18%", "Memory unavailable", "Disk 72%"],
+            ["System status unavailable"],
+            ["CPU 10%", "Memory 0%", "Disk 0%"],
             ["System status unavailable"],
         ], 1):
             page.locator("#btn-trust-center-refresh").dispatch_event("click")

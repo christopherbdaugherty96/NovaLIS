@@ -37,7 +37,9 @@ class OSDiagnosticsExecutor:
         if resource_state is None:
             try:
                 disk = shutil.disk_usage(OSDiagnosticsExecutor._disk_root())
-                disk_percent = (disk.used / disk.total) * 100.0 if disk.total else 0.0
+                if disk.total <= 0:
+                    raise ValueError("Missing disk capacity")
+                disk_percent = (disk.used / disk.total) * 100.0
                 resource_state = OSDiagnosticsExecutor._health_state(
                     float(psutil.cpu_percent(interval=0.0)),
                     float(psutil.virtual_memory().percent),
@@ -1485,24 +1487,31 @@ class OSDiagnosticsExecutor:
         )
 
     def execute(self, request) -> ActionResult:
-        disk = shutil.disk_usage(self._disk_root())
-        memory = psutil.virtual_memory()
-        swap = psutil.swap_memory()
-        cpu_percent = round(float(psutil.cpu_percent(interval=0.12)), 1)
-        uptime_seconds = max(0, int(time.time() - float(psutil.boot_time())))
-        process_count = len(psutil.pids())
-        network_status, active_interfaces, network_note = self._network_status()
-        disk_total_gb = round(disk.total / (1024 ** 3), 2)
-        disk_used_gb = round(disk.used / (1024 ** 3), 2)
-        disk_free_gb = round(disk.free / (1024 ** 3), 2)
-        disk_percent = round((disk.used / disk.total) * 100.0, 1) if disk.total else 0.0
-        memory_total_gb = round(memory.total / (1024 ** 3), 2)
-        memory_used_gb = round(memory.used / (1024 ** 3), 2)
-        memory_available_gb = round(memory.available / (1024 ** 3), 2)
-        memory_percent = round(float(memory.percent), 1)
-        swap_total_gb = round(swap.total / (1024 ** 3), 2)
-        swap_used_gb = round(swap.used / (1024 ** 3), 2)
-        swap_percent = round(float(swap.percent), 1)
+        try:
+            disk = shutil.disk_usage(self._disk_root())
+            memory = psutil.virtual_memory()
+            swap = psutil.swap_memory()
+            cpu_percent = round(float(psutil.cpu_percent(interval=0.12)), 1)
+            uptime_seconds = max(0, int(time.time() - float(psutil.boot_time())))
+            process_count = len(psutil.pids())
+            network_status, active_interfaces, network_note = self._network_status()
+            disk_total_gb = round(disk.total / (1024 ** 3), 2)
+            disk_used_gb = round(disk.used / (1024 ** 3), 2)
+            disk_free_gb = round(disk.free / (1024 ** 3), 2)
+            if disk.total <= 0 or memory.total <= 0:
+                raise ValueError("Missing resource capacity")
+            disk_percent = round((disk.used / disk.total) * 100.0, 1)
+            memory_total_gb = round(memory.total / (1024 ** 3), 2)
+            memory_used_gb = round(memory.used / (1024 ** 3), 2)
+            memory_available_gb = round(memory.available / (1024 ** 3), 2)
+            memory_percent = round(float(memory.percent), 1)
+            swap_total_gb = round(swap.total / (1024 ** 3), 2)
+            swap_used_gb = round(swap.used / (1024 ** 3), 2)
+            swap_percent = round(float(swap.percent), 1)
+            if not all(0 <= value <= 100 for value in (cpu_percent, memory_percent, disk_percent)):
+                raise ValueError("Invalid resource reading")
+        except (OSError, psutil.Error, AttributeError, TypeError, ValueError, OverflowError):
+            return ActionResult.failure("System status unavailable right now.", request_id=request.request_id)
         resource_health_state = self._health_state(cpu_percent, memory_percent, disk_percent)
         capability_truth_entries = self._capability_truth_entries()
         enabled_capability_ids = [
