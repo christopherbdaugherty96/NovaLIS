@@ -3,7 +3,6 @@ import ctypes
 import math
 import os
 import shutil
-import socket
 import threading
 import time
 from contextlib import contextmanager
@@ -101,7 +100,9 @@ class Guard:
         sock = self.sock
         if sock is not None:
             try:
-                sock.shutdown(socket.SHUT_RDWR)
+                from src.llm.model_network_mediator import interrupt_chat
+
+                interrupt_chat(sock)
             except OSError:
                 pass
 
@@ -112,51 +113,10 @@ class Guard:
                 return
 
     def session(self, session):
-        # Fresh pool per turn. Interrupt only the owned chat connection,
-        # including while waiting for response headers.
-        from urllib3.connection import HTTPConnection
-        from urllib3.connectionpool import HTTPConnectionPool
+        from src.llm.model_network_mediator import owned_chat_session
 
-        guard = self
+        return owned_chat_session(self, session)
 
-        # On Windows shutdown alone may not wake Python's timed recv.
-        # Reuse the already connected descriptor and poll for cancellation.
-        import select
-
-        class InterruptibleSocket(socket.socket):
-            def recv_into(self, buffer, *args, **kwargs):
-                timeout = self.gettimeout()
-                end = min(guard.deadline, time.monotonic() + (timeout or 120))
-                while not guard.cancelled.is_set():
-                    left = end - time.monotonic()
-                    if left <= 0:
-                        raise socket.timeout("Daily chat read timed out")
-                    if select.select([self], [], [], min(left, 0.2))[0]:
-                        return super().recv_into(buffer, *args, **kwargs)
-                raise ConnectionAbortedError("Daily chat cancelled")
-
-        class OwnedConnection(HTTPConnection):
-            def _new_conn(self):
-                raw = super()._new_conn()
-                timeout = raw.gettimeout()
-                owned = InterruptibleSocket(raw.family, raw.type, raw.proto, fileno=raw.detach())
-                owned.settimeout(timeout)
-                return owned
-
-            def connect(self):
-                super().connect()
-                guard.sock = self.sock
-                if guard.cancelled.is_set() or not safe(admission=True):
-                    self.close()
-                    raise RuntimeError("Daily chat cancelled")
-
-        class OwnedPool(HTTPConnectionPool):
-            ConnectionCls = OwnedConnection
-
-        pool = session.get_adapter(URL).poolmanager
-        pool.pool_classes_by_scheme = dict(pool.pool_classes_by_scheme, http=OwnedPool)
-        self.transport = session
-        return session
 
 
 def current():

@@ -122,7 +122,8 @@ def test_owned_connection_shutdown(monkeypatch):
         conn = pool.ConnectionCls("127.0.0.1", 11434)
         conn.connect()
         q.shutdown()
-        sock.shutdown.assert_called_once_with(q.socket.SHUT_RDWR)
+        import socket
+        sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
 
 
 def test_no_external_reasoning(monkeypatch):

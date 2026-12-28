@@ -403,3 +403,55 @@ class ModelNetworkMediator:
     def last_stream_done_reason(self) -> str | None:
         """Return the terminal reason for the latest stream on this thread."""
         return getattr(self._thread_local, "last_stream_done_reason", None)
+
+
+def interrupt_chat(sock):
+    sock.shutdown(socket.SHUT_RDWR)
+
+
+def owned_chat_session(guard, session):
+    # Fresh pool per turn. Interrupt only the owned chat connection,
+    # including while waiting for response headers.
+    # On Windows shutdown alone may not wake Python's timed recv.
+    # Reuse the already connected descriptor and poll for cancellation.
+    import select
+    import time
+
+    from src.llm import daily_qwen
+    from urllib3.connection import HTTPConnection
+    from urllib3.connectionpool import HTTPConnectionPool
+
+    class InterruptibleSocket(socket.socket):
+        def recv_into(self, buffer, *args, **kwargs):
+            timeout = self.gettimeout()
+            end = min(guard.deadline, time.monotonic() + (timeout or 120))
+            while not guard.cancelled.is_set():
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout("Daily chat read timed out")
+                if select.select([self], [], [], min(left, 0.2))[0]:
+                    return super().recv_into(buffer, *args, **kwargs)
+            raise ConnectionAbortedError("Daily chat cancelled")
+
+    class OwnedConnection(HTTPConnection):
+        def _new_conn(self):
+            raw = super()._new_conn()
+            timeout = raw.gettimeout()
+            owned = InterruptibleSocket(raw.family, raw.type, raw.proto, fileno=raw.detach())
+            owned.settimeout(timeout)
+            return owned
+
+        def connect(self):
+            super().connect()
+            guard.sock = self.sock
+            if guard.cancelled.is_set() or not daily_qwen.safe(admission=True):
+                self.close()
+                raise RuntimeError("Daily chat cancelled")
+
+    class OwnedPool(HTTPConnectionPool):
+        ConnectionCls = OwnedConnection
+
+    pool = session.get_adapter(daily_qwen.URL).poolmanager
+    pool.pool_classes_by_scheme = dict(pool.pool_classes_by_scheme, http=OwnedPool)
+    guard.transport = session
+    return session
