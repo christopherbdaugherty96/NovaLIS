@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from src.llm import daily_qwen as daily
 import logging
 from contextlib import nullcontext
 from typing import Callable, Generator
 
+from src.llm import daily_qwen as daily
 from src.llm.llm_manager import llm_manager
 
 logger = logging.getLogger(__name__)

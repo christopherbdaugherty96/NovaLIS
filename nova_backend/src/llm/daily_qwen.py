@@ -1,13 +1,13 @@
 """Opt-in, single-flight Windows chat. No authority to start or kill Ollama."""
-from contextlib import contextmanager
 import ctypes
 import math
 import os
-from pathlib import Path
 import shutil
 import socket
 import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 import psutil
 

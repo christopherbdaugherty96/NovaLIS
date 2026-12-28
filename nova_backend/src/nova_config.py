@@ -98,6 +98,7 @@ ONLINE_ACCESS_ALLOWED = WEB_SEARCH_ENABLED
 # ==================== OLLAMA ====================
 
 from src.llm import daily_qwen as daily
+
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:e4b")
 OLLAMA_FALLBACK_MODEL = os.getenv("OLLAMA_FALLBACK_MODEL", "gemma2:2b")
