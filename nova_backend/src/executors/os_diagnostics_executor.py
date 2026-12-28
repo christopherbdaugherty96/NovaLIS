@@ -1490,7 +1490,6 @@ class OSDiagnosticsExecutor:
         try:
             disk = shutil.disk_usage(self._disk_root())
             memory = psutil.virtual_memory()
-            swap = psutil.swap_memory()
             cpu_percent = round(float(psutil.cpu_percent(interval=0.12)), 1)
             uptime_seconds = max(0, int(time.time() - float(psutil.boot_time())))
             process_count = len(psutil.pids())
@@ -1505,14 +1504,23 @@ class OSDiagnosticsExecutor:
             memory_used_gb = round(memory.used / (1024 ** 3), 2)
             memory_available_gb = round(memory.available / (1024 ** 3), 2)
             memory_percent = round(float(memory.percent), 1)
-            swap_total_gb = round(swap.total / (1024 ** 3), 2)
-            swap_used_gb = round(swap.used / (1024 ** 3), 2)
-            swap_percent = round(float(swap.percent), 1)
             if not all(0 <= value <= 100 for value in (cpu_percent, memory_percent, disk_percent)):
                 raise ValueError("Invalid resource reading")
         except (OSError, psutil.Error, AttributeError, TypeError, ValueError, OverflowError):
             return ActionResult.failure("System status unavailable right now.", request_id=request.request_id)
         resource_health_state = self._health_state(cpu_percent, memory_percent, disk_percent)
+        # Windows PDH counters may be unavailable independently of physical RAM.
+        try:
+            swap = psutil.swap_memory()
+            if not (0 <= swap.used <= swap.total and 0 <= swap.percent <= 100):
+                raise ValueError("Invalid swap reading")
+            swap_total_gb = round(swap.total / (1024 ** 3), 2)
+            swap_used_gb = round(swap.used / (1024 ** 3), 2)
+            swap_percent = round(float(swap.percent), 1)
+        except (RuntimeError, OSError, psutil.Error, AttributeError, TypeError, ValueError, OverflowError):
+            swap_total_gb = swap_used_gb = swap_percent = None
+            if resource_health_state == "healthy":
+                resource_health_state = "degraded"
         capability_truth_entries = self._capability_truth_entries()
         enabled_capability_ids = [
             int(item.get("id"))
@@ -1589,6 +1597,7 @@ class OSDiagnosticsExecutor:
             "memory_used_gb": memory_used_gb,
             "memory_available_gb": memory_available_gb,
             "memory_percent": memory_percent,
+            "swap_available": swap_percent is not None,
             "swap_total_gb": swap_total_gb,
             "swap_used_gb": swap_used_gb,
             "swap_percent": swap_percent,
@@ -1674,6 +1683,8 @@ class OSDiagnosticsExecutor:
             f"notifications {notification_quiet_hours_label}, "
             f"capabilities {len(enabled_capability_ids)}."
         )
+        if swap_percent is None:
+            message += " Swap telemetry unavailable."
         if model_note:
             message = f"{message} {model_note}"
         return ActionResult.ok(

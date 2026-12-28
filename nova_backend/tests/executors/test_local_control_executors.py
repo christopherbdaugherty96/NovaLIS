@@ -197,7 +197,8 @@ def test_volume_executor_fails_when_system_control_cannot_apply(monkeypatch):
 
 
 @pytest.mark.slow
-def test_os_diagnostics_executor_returns_extended_metrics(monkeypatch):
+@pytest.mark.parametrize("case", ["normal", "zero", "pdh", "invalid", "missing"])
+def test_os_diagnostics_executor_returns_extended_metrics(monkeypatch, case):
     import src.executors.os_diagnostics_executor as mod
 
     class _Disk:
@@ -221,7 +222,16 @@ def test_os_diagnostics_executor_returns_extended_metrics(monkeypatch):
 
     monkeypatch.setattr(mod.shutil, "disk_usage", lambda _path: _Disk())
     monkeypatch.setattr(mod.psutil, "virtual_memory", lambda: _Mem())
-    monkeypatch.setattr(mod.psutil, "swap_memory", lambda: _Swap())
+    def read_swap():
+        if case == "pdh":
+            raise RuntimeError("PdhAddEnglishCounterW failed. Performance counters may be disabled.")
+        if case == "zero":
+            _Swap.total = _Swap.used = _Swap.percent = 0
+        if case == "invalid":
+            _Swap.percent = float("nan")
+        return None if case == "missing" else _Swap()
+
+    monkeypatch.setattr(mod.psutil, "swap_memory", read_swap)
     monkeypatch.setattr(mod.psutil, "cpu_percent", lambda interval=0.0: 24.7)
     monkeypatch.setattr(mod.psutil, "boot_time", lambda: mod.time.time() - 7200.0)
     monkeypatch.setattr(mod.psutil, "pids", lambda: [1, 2, 3, 4])
@@ -249,6 +259,11 @@ def test_os_diagnostics_executor_returns_extended_metrics(monkeypatch):
 
     result = OSDiagnosticsExecutor().execute(ActionRequest(capability_id=32, params={}))
 
+    expected = {"normal": (8, 1, 12.5), "zero": (0, 0, 0)}.get(case, (None, None, None))
+    assert tuple(result.data[k] for k in ("swap_total_gb", "swap_used_gb", "swap_percent")) == expected
+    assert ("Swap telemetry unavailable." in result.message) is (expected[0] is None)
+    assert result.data["swap_available"] is (expected[0] is not None)
+    assert (result.data["cpu_percent"], result.data["memory_percent"], result.data["disk_percent"]) == (24.7, 50, 50)
     assert result.success is True
     assert "system checks complete" in result.message.lower()
     assert isinstance(result.data, dict)
@@ -258,9 +273,10 @@ def test_os_diagnostics_executor_returns_extended_metrics(monkeypatch):
     assert result.data.get("memory_percent") == 50.0
     assert result.data.get("disk_percent") == 50.0
     assert result.data.get("network_status") == "available"
-    assert result.data.get("health_state") == "healthy"
-    assert result.data.get("resource_health_state") == "healthy"
-    assert result.data.get("canonical_runtime_health", {}).get("state") == "Healthy"
+    health = "healthy" if case in {"zero", "normal"} else "degraded"
+    assert result.data.get("health_state") == health
+    assert result.data.get("resource_health_state") == health
+    assert result.data.get("canonical_runtime_health", {}).get("state") == health.title()
     assert result.data.get("phase_display") == "7 complete / 8 active"
     assert result.data.get("governor_status") == "active"
     assert result.data.get("execution_boundary_status") == "enforced"
@@ -272,7 +288,7 @@ def test_os_diagnostics_executor_returns_extended_metrics(monkeypatch):
     assert isinstance(result.data.get("blocked_conditions"), list)
     assert isinstance(result.data.get("system_reasons"), list)
     assert "Locks" in str(result.data.get("operator_health_summary") or "")
-    assert result.structured_data.get("health_state") == "healthy"
+    assert result.structured_data.get("health_state") == health
 
 
 def test_os_diagnostics_recent_activity_marks_unsuccessful_action_as_issue():
