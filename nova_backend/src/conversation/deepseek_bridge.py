@@ -48,6 +48,9 @@ class DeepSeekBridge:
         analysis_profile: str = "deep_reason",
         timeout_seconds: float = ANALYSIS_TIMEOUT_SECONDS,
     ) -> str:
+        from src.llm import daily_qwen
+        if daily_qwen.enabled:
+            return "External reasoning is disabled in local chat."
         if str(os.getenv("NOVA_RUNTIME_PROFILE") or "").strip().lower() == "trial":
             return "External reasoning isn't available in this trial version."
         try:

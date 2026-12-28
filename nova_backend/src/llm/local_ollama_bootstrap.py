@@ -34,6 +34,7 @@ from src.governor.disclosure_transport import (
     authorize_http_disclosure,
     disclosure_facts,
 )
+from src.llm import daily_qwen as daily
 from src.llm.model_network_mediator import (
     ModelNetworkMediator,
     ModelNetworkMediatorError,
@@ -200,6 +201,11 @@ def _attest_ollama_listener() -> None:
                         "Ollama listener publisher could not be verified."
                     )
                 _ATTESTED_PROCESS = identity
+            guard = daily.current()
+            if guard:
+                if guard.identity and guard.identity != identity:
+                    raise ModelNetworkMediatorError("Ollama listener changed during chat.")
+                guard.identity = identity
     except ModelNetworkMediatorError:
         raise
     except (OSError, psutil.Error, ValueError) as error:
@@ -241,7 +247,9 @@ class VerifiedLoopbackOllamaMediator(ModelNetworkMediator):
                 or parsed.username is not None
                 or parsed.password is not None
                 or parsed.query or parsed.fragment
-                or (method.upper(), parsed.path) not in _PATHS
+                or ((method.upper(), parsed.path) not in _PATHS
+                    and not (daily.enabled and daily.current() and method == "GET"
+                             and parsed.path == "/api/ps"))
                 or not parsed.netloc
             ):
                 raise ModelNetworkMediatorError("Unsupported local Ollama destination.")
@@ -256,7 +264,7 @@ class VerifiedLoopbackOllamaMediator(ModelNetworkMediator):
 
     def _validate_payload(self, method: str, url: str, payload: dict | None) -> frozenset[DataCategory]:
         parsed = urlsplit(url)
-        if (method.upper(), parsed.path) == ("GET", "/api/tags"):
+        if method.upper() == "GET" and parsed.path in {"/api/tags", "/api/ps"}:
             if payload is not None:
                 raise ModelNetworkMediatorError("Ollama tags must have no request body.")
             return frozenset({DataCategory.STRUCTURAL_METADATA})
@@ -266,6 +274,14 @@ class VerifiedLoopbackOllamaMediator(ModelNetworkMediator):
             if set(payload) != {"model"}:
                 raise ModelNetworkMediatorError("Unsupported Ollama identity request.")
             return frozenset({DataCategory.STRUCTURAL_METADATA})
+        if daily.enabled:
+            guard = daily.current()
+            if (not guard or payload["model"] != daily.MODEL or payload.get("stream") is not True
+                    or type(payload.get("keep_alive")) is not int or payload["keep_alive"] != 0
+                    or payload.get("options") != daily.OPTIONS):
+                raise ModelNetworkMediatorError("Daily chat requires one bounded local stream.")
+            guard.claim(guard.digest)
+            payload = {k: v for k, v in payload.items() if k != "keep_alive"}
         if set(payload) != {"model", "messages", "stream", "options"}:
             raise ModelNetworkMediatorError("Unsupported Ollama inference request.")
         if not isinstance(payload["stream"], bool):
@@ -345,12 +361,16 @@ class VerifiedLoopbackOllamaMediator(ModelNetworkMediator):
             raise ModelNetworkMediatorError(f"Data-Out denied ({decision.reason}).")
 
     def _validate_url(self, url: str) -> str:
-        pinned = self._strict_url(url, "GET" if urlsplit(url).path == "/api/tags" else "POST")
+        pinned = self._strict_url(url, "GET" if urlsplit(url).path in {"/api/tags", "/api/ps"} else "POST")
         _attest_ollama_listener()
         return pinned
 
     def _request_session(self):
-        session = super()._request_session()
+        guard = daily.current()
+        if guard and guard.claimed and guard.transport is None:
+            session = guard.session(self._new_session())
+        else:
+            session = super()._request_session()
         if getattr(session, "trust_env", True) or getattr(session, "proxies", {}):
             raise ModelNetworkMediatorError("Untrusted Ollama request session.")
         return session

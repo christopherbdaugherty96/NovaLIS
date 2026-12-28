@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Generator, Optional
 from src.durability.maintenance import authoritative_mutation
 from src.governor.exceptions import LedgerWriteFailed
 from src.ledger.writer import LedgerWriter
+from src.llm import daily_qwen as daily
 from src.llm.local_ollama_bootstrap import build_local_ollama_mediator
 from src.llm.model_network_mediator import ModelNetworkMediatorError
 from src.nova_config import (
@@ -142,6 +143,8 @@ class LLMManager:
         self.model = str(model or OLLAMA_MODEL or "gemma4:e4b").strip()
         self.fallback_model = str(fallback_model or OLLAMA_FALLBACK_MODEL or "").strip()
         self.base_url = str(base_url or OLLAMA_URL or "http://localhost:11434").strip()
+        if daily.enabled:
+            self.model, self.base_url, self.fallback_model = daily.MODEL, daily.URL, ""
         self.timeout = OLLAMA_TIMEOUT
         self.system_prompt = SYSTEM_PROMPT
         self._network = build_local_ollama_mediator(self.base_url, self.model)
@@ -162,6 +165,9 @@ class LLMManager:
             "repeat_penalty": 1.1,
             "stop": ["User:", "Human:"],
         }
+
+        if daily.enabled:
+            self.default_options = dict(daily.OPTIONS)
 
         # Version lock state
         self.inference_blocked = False
@@ -450,6 +456,14 @@ class LLMManager:
         )
         request_timeout = float(timeout) if timeout is not None else float(self.timeout)
 
+        if daily.enabled:
+            guard = daily.current()
+            if guard is None or self._verified_model_digest != daily.DIGEST:
+                return None
+            guard.digest = self._verified_model_digest
+            options = dict(daily.OPTIONS)
+            request_timeout = min(request_timeout, 120)
+
         request_messages: list[dict[str, str]] = []
         if system:
             request_messages.append({"role": "system", "content": system})
@@ -482,6 +496,7 @@ class LLMManager:
                         "model": self.active_model,
                         "messages": request_messages,
                         "stream": True,
+                        **({"keep_alive": 0} if daily.enabled else {}),
                         "options": options,
                     },
                     timeout=request_timeout,
@@ -509,6 +524,9 @@ class LLMManager:
                 # Fall through to non-streaming fallback below
             except Exception as error:
                 logger.error("Streaming LLM error: %s", error)
+
+        if daily.enabled:
+            return None
 
         try:
             response = self._network.request_json(

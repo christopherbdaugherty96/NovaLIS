@@ -398,8 +398,19 @@
       "boundary": "NetworkMediator"
     },
     {
+      "path": "nova_backend/src/llm/daily_qwen.py",
+      "line": 66,
+      "column": 11,
+      "mechanism": "storage_diagnostic",
+      "symbol": "shutil.disk_usage",
+      "status": "governed",
+      "closure_family": null,
+      "reason": "Only the fixed local release drive root is sampled after Windows drive-type validation and runtime drive matching.",
+      "boundary": "daily Qwen fixed drive admission"
+    },
+    {
       "path": "nova_backend/src/llm/local_ollama_bootstrap.py",
-      "line": 113,
+      "line": 114,
       "column": 20,
       "mechanism": "process_delegation",
       "symbol": "subprocess.run",
@@ -410,7 +421,7 @@
     },
     {
       "path": "nova_backend/src/llm/local_ollama_bootstrap.py",
-      "line": 167,
+      "line": 168,
       "column": 20,
       "mechanism": "configured_storage_root",
       "symbol": "os.environ.get:LOCALAPPDATA",

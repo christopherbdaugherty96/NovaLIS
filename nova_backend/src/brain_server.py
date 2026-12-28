@@ -264,6 +264,9 @@ async def _lifespan(_app: FastAPI):
         watcher = _watch_windows_stop()
         yield
     finally:
+        from src.llm import daily_qwen
+        if daily_qwen.enabled:
+            daily_qwen.shutdown()
         if watcher is not None:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
