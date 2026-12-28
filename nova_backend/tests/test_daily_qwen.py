@@ -50,7 +50,8 @@ def test_emergency(monkeypatch, sample):
     with q.turn() as guard:
         guard.claim(q.DIGEST)
         monkeypatch.setattr(q, "_sample", lambda: sample)
-        assert guard.cancelled.wait(2)
+        assert not guard.check_runtime()
+        assert guard.cancelled.is_set()
 
 @pytest.mark.parametrize("case", ["ok", "partial", "timeout", "resident", "wrong", "low", "unload"])
 def test_gateway(monkeypatch, case):
@@ -162,7 +163,7 @@ def test_daily_preserves_decision(monkeypatch, decision):
         assert "disabled" in result.message and not result.success
 
 
-@pytest.mark.parametrize("phase", ["headers", "chunks", "incomplete", "ok"])
+@pytest.mark.parametrize("phase", ["headers", "chunks", "pressure", "deadline", "incomplete", "ok"])
 def test_real_local_transport(monkeypatch, tmp_path, phase):
     import json
     import threading
@@ -196,7 +197,7 @@ def test_real_local_transport(monkeypatch, tmp_path, phase):
                 self.send_data({"message": {"content": "Hello."}, "done": phase == "ok"})
                 self.wfile.write(b" " * 600 + b"\n")
                 self.wfile.flush()
-            if phase in {"headers", "chunks"}:
+            if phase in {"headers", "chunks", "pressure", "deadline"}:
                 paused.set()
                 release.wait(8)
 
@@ -232,10 +233,15 @@ def test_real_local_transport(monkeypatch, tmp_path, phase):
 
             worker = threading.Thread(target=chat)
             worker.start()
-            if phase in {"headers", "chunks"}:
+            if phase in {"headers", "chunks", "pressure", "deadline"}:
                 assert paused.wait(4)
                 assert q._active.sock is not None and q._active.claimed
-                q.shutdown()
+                if phase == "pressure":
+                    monkeypatch.setattr(q, "_sample", lambda: (511, 96, 4000, 4000))
+                elif phase == "deadline":
+                    q._active.deadline = 0
+                else:
+                    q.shutdown()
             worker.join(3)
             assert not worker.is_alive()
             assert len(calls) == 1 and calls[0]["keep_alive"] == 0

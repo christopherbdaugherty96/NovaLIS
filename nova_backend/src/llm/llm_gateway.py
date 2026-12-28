@@ -99,7 +99,7 @@ def _chat_once(guard, prompt, system_prompt, temperature, max_tokens, timeout,
                 logger.error("HOLD: could not verify local model unload. Daily chat stopped.")
                 daily.shutdown()
     if guard:
-        if not guard.claimed or guard.cancelled.is_set():
+        if not guard.claimed or not guard.check_runtime(final=True):
             return None
         if response_text and on_chunk:
             on_chunk(response_text)

@@ -425,11 +425,11 @@ def owned_chat_session(guard, session):
         def recv_into(self, buffer, *args, **kwargs):
             timeout = self.gettimeout()
             end = min(guard.deadline, time.monotonic() + (timeout or 120))
-            while not guard.cancelled.is_set():
+            while guard.check_runtime():
                 left = end - time.monotonic()
                 if left <= 0:
                     raise socket.timeout("Daily chat read timed out")
-                if select.select([self], [], [], min(left, 0.2))[0]:
+                if select.select([self], [], [], min(left, max(0, guard.next_sample - time.monotonic())))[0]:
                     return super().recv_into(buffer, *args, **kwargs)
             raise ConnectionAbortedError("Daily chat cancelled")
 
@@ -444,7 +444,7 @@ def owned_chat_session(guard, session):
         def connect(self):
             super().connect()
             guard.sock = self.sock
-            if guard.cancelled.is_set() or not daily_qwen.safe(admission=True):
+            if not guard.check_runtime() or not daily_qwen.safe(admission=True):
                 self.close()
                 raise RuntimeError("Daily chat cancelled")
 

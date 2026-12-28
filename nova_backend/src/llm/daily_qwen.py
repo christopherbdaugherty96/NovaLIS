@@ -81,7 +81,7 @@ def safe(*, admission):
 class Guard:
     def __init__(self):
         self.cancelled = threading.Event()
-        self.done = threading.Event()
+        self.next_sample = 0.0
         self.sock = None
         self.transport = None
         self.identity = None
@@ -91,7 +91,7 @@ class Guard:
 
     def claim(self, digest):
         if (self.claimed or digest != DIGEST or self.cancelled.is_set()
-                or _halt or not safe(admission=True)):
+                or _halt or time.monotonic() >= self.deadline or not safe(admission=True)):
             raise RuntimeError("Daily local chat unavailable")
         self.claimed = True
 
@@ -106,11 +106,16 @@ class Guard:
             except OSError:
                 pass
 
-    def watch(self):
-        while not self.done.wait(0.25):
-            if _halt or time.monotonic() >= self.deadline or not safe(admission=False):
+    def check_runtime(self, *, final=False):
+        """Check on the request thread, including while waiting for headers."""
+        now = time.monotonic()
+        if _halt or now >= self.deadline:
+            self.cancel()
+        elif final or now >= self.next_sample:
+            self.next_sample = now + 0.2
+            if not safe(admission=False):
                 self.cancel()
-                return
+        return not self.cancelled.is_set()
 
     def session(self, session):
         from src.llm.model_network_mediator import owned_chat_session
@@ -132,15 +137,11 @@ def turn():
         guard = _active = _local.guard = Guard()
         if _halt or not safe(admission=True):
             raise RuntimeError("Insufficient local resources")
-        watcher = threading.Thread(target=guard.watch, daemon=True)
-        watcher.start()
         try:
             yield guard
         finally:
             if guard.transport:
                 guard.transport.close()
-            guard.done.set()
-            watcher.join(1)
     finally:
         _active = _local.guard = None
         _lock.release()
