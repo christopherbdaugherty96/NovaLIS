@@ -2975,7 +2975,7 @@ function connectWebSocket() {
         renderSearchWidget(msg.data);
         break;
       case "system":
-        morningState.system = formatSystemSummary(msg.data || {}, msg.summary || "System status ready.");
+        morningState.system = formatSystemSummary(msg.data, msg.summary);
         renderMorningPanel();
         renderHomeLaunchWidget();
         renderOperatorHealthWidget(msg.data || {});

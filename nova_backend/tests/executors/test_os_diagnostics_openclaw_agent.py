@@ -13,14 +13,14 @@ def test_ledger_status_uses_bounded_tail_reader(tmp_path, monkeypatch):
     def _fake_tail(path):
         calls["count"] += 1
         assert path == ledger_path
-        return [
+        return list(enumerate([
             '{"timestamp_utc":"2026-07-09T23:59:00+00:00","event_type":"OLD_EVENT"}',
             '{"timestamp_utc":"2099-01-01T12:00:00+00:00","event_type":"ACTION_COMPLETED"}',
-        ]
+        ]))
 
     monkeypatch.setattr(
         OSDiagnosticsExecutor,
-        "_read_ledger_tail_lines",
+        "_read_ledger_tail_records",
         staticmethod(_fake_tail),
     )
     monkeypatch.setattr(
@@ -35,7 +35,7 @@ def test_ledger_status_uses_bounded_tail_reader(tmp_path, monkeypatch):
         ),
     )
 
-    assert OSDiagnosticsExecutor._ledger_status_details() == ("ok", 1, "ACTION_COMPLETED")
+    assert OSDiagnosticsExecutor._ledger_status_details() == ("not_verified", 1, "ACTION_COMPLETED")
     assert calls["count"] == 1
 
 

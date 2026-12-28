@@ -806,39 +806,48 @@ class OSDiagnosticsExecutor:
             return "unknown", "Policy draft status unavailable.", 0, 0, 0, 0, 0
 
     @staticmethod
-    def _ledger_status_details() -> tuple[str, int, str]:
+    def _ledger_status_details() -> tuple[str, int | None, str]:
         try:
             from src.ledger.writer import LEDGER_PATH
 
             path = Path(LEDGER_PATH)
             if not path.exists():
-                return "ok", 0, "None"
+                return "unavailable", None, "None"
 
             today = datetime.now(timezone.utc).date()
             entries_today = 0
             last_event = "None"
 
-            for raw_line in OSDiagnosticsExecutor._read_ledger_tail_lines(path):
+            records = OSDiagnosticsExecutor._read_ledger_tail_records(path)
+            partial = bool(records and records[0][0] > 0)
+            for _, raw_line in records:
                 line = raw_line.strip()
                 if not line:
                     continue
                 try:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
-                    continue
+                    return "invalid", None, "Unknown"
+                if not isinstance(entry, dict) or not str(entry.get("event_type") or "").strip():
+                    return "invalid", None, "Unknown"
                 event_type = str(entry.get("event_type") or "").strip() or "UNKNOWN"
                 last_event = event_type
                 raw_ts = str(entry.get("timestamp_utc") or "").strip()
                 try:
                     timestamp = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
                 except ValueError:
-                    continue
+                    return "invalid", None, "Unknown"
+                if timestamp.tzinfo is None:
+                    return "invalid", None, "Unknown"
                 if timestamp.astimezone(timezone.utc).date() == today:
                     entries_today += 1
 
-            return "ok", entries_today, last_event
+            if partial:
+                return "partial", None, last_event
+            # Parsing even the entire file does not authenticate its chain.
+            return "not_verified", entries_today, last_event
         except Exception:
-            return "unavailable", 0, "Unknown"
+            return "unavailable", None, "Unknown"
 
     @staticmethod
     def _network_status() -> tuple[str, int, str]:

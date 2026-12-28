@@ -2099,14 +2099,13 @@ function showScheduleModal() {
 }
 
 function formatSystemSummary(data, summary = "") {
-  const fallback = String(summary || "System status ready.").trim() || "System status ready.";
+  const fallback = String(summary || "").trim() || "System status unavailable.";
   if (!data || typeof data !== "object") return fallback;
 
   const phase = String(data.phase_display || "").trim();
   const health = String(data.health_state || "").trim();
-  const cpu = Number(data.cpu_percent);
-  const memory = Number(data.memory_percent);
-  const disk = Number(data.disk_percent);
+  const percent = (value) =>
+    Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) + "%" : "unavailable";
   const network = String(data.network_status || "").trim();
   const modelAvailability = String(data.model_availability || "").trim().toLowerCase();
   const modelReady = data.model_ready;
@@ -2119,9 +2118,11 @@ function formatSystemSummary(data, summary = "") {
   const parts = [];
   if (phase) parts.push(`Phase ${phase}`);
   if (health) parts.push(`Health ${health}`);
-  if (Number.isFinite(cpu)) parts.push(`CPU ${Math.round(cpu)}%`);
-  if (Number.isFinite(memory)) parts.push(`Memory ${Math.round(memory)}%`);
-  if (Number.isFinite(disk)) parts.push(`Disk ${Math.round(disk)}%`);
+  if (["cpu_percent", "memory_percent", "disk_percent"].some(key => key in data)) {
+    parts.push("CPU " + percent(data.cpu_percent));
+    parts.push("Memory " + percent(data.memory_percent));
+    parts.push("Disk " + percent(data.disk_percent));
+  }
   if (network) parts.push(`Network ${network}`);
   if (toneProfile) {
     const toneLabel = toneProfile.charAt(0).toUpperCase() + toneProfile.slice(1);
