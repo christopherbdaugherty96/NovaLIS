@@ -97,6 +97,7 @@ ONLINE_ACCESS_ALLOWED = WEB_SEARCH_ENABLED
 
 # ==================== OLLAMA ====================
 
+from src.llm import daily_qwen as daily
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:e4b")
 OLLAMA_FALLBACK_MODEL = os.getenv("OLLAMA_FALLBACK_MODEL", "gemma2:2b")
@@ -104,6 +105,12 @@ OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "5m")
 OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "300"))
 OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "32768"))
 OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "512"))
+if daily.enabled:
+    MODEL_PROVIDER = ModelProvider.OLLAMA
+    OLLAMA_URL, OLLAMA_MODEL = daily.URL, daily.MODEL
+    OLLAMA_FALLBACK_MODEL = ""
+    OLLAMA_NUM_CTX, OLLAMA_NUM_PREDICT = 2048, 128
+    OLLAMA_KEEP_ALIVE, OLLAMA_TIMEOUT = "0", 120
 
 # ==================== SYSTEM PROMPT ====================
 # Single source of truth: src/llm/system_prompt.py

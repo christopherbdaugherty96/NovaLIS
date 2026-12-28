@@ -26,6 +26,7 @@ from src.conversation.response_style_router import (
 )
 from src.conversation.safety_filter import SafetyFilter
 from src.governor.network_mediator import NetworkMediator
+from src.llm import daily_qwen as daily
 from src.llm.llm_gateway import generate_chat
 from src.memory.nova_self_memory_store import NovaSelfMemoryStore, nova_self_memory_store
 from src.memory.user_memory_store import (
@@ -1859,6 +1860,14 @@ class GeneralChatSkill(BaseSkill):
                 on_chunk=on_chunk,
                 messages=messages,
             )
+            if daily.halted():
+                return SkillResult(
+                    success=False,
+                    message="Local chat is on HOLD. Verify model shutdown before restarting.",
+                    data={"local_chat_hold": True},
+                    widget_data=None,
+                    skill=self.name,
+                )
             text = self._sanitize_response(text or "")
             model_generated = bool(text)
             fallback = self._local_conceptual_fallback(normalized_query, session_state)
@@ -2027,6 +2036,14 @@ class GeneralChatSkill(BaseSkill):
             )
 
         if decision == "ALLOW_ANALYSIS_ONLY":
+            if daily.enabled:
+                return SkillResult(
+                    success=False,
+                    message="External reasoning is disabled in local chat.",
+                    data={"escalation": {"available": False}},
+                    widget_data=None,
+                    skill=self.name,
+                )
             thought_data = self._build_thought_data(
                 query=normalized_query,
                 mode=mode,

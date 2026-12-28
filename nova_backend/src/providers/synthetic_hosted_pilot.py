@@ -589,4 +589,5 @@ class SyntheticHostedPilot:
 
     @staticmethod
     def profile_allows_pilot() -> bool:
-        return str(os.getenv("NOVA_RUNTIME_PROFILE") or "").strip().lower() != "trial"
+        from src.llm import daily_qwen
+        return not daily_qwen.enabled and str(os.getenv("NOVA_RUNTIME_PROFILE") or "").strip().lower() != "trial"
