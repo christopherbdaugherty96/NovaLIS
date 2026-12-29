@@ -184,7 +184,7 @@ class SystemControlExecutor:
         if command in {"up", "down", "set"}:
             return system in {"Linux", "Darwin", "Windows"}
         if command in {"mute", "unmute"}:
-            return system in {"Linux", "Darwin"}
+            return system in {"Linux", "Darwin"} or (system == "Windows" and os.getenv("NOVA_CORE_AUDIO") == "1")
         return False
 
     @staticmethod
@@ -322,6 +322,10 @@ class SystemControlExecutor:
                 return self._set_volume_macos(command, level)
 
             if system == "Windows":
+                if os.getenv("NOVA_CORE_AUDIO") == "1":
+                    from .endpoint_volume import request
+
+                    return request(command, level) in {"changed", "unchanged"}
                 if command == "up":
                     return self._send_windows_volume_key(self.VK_VOLUME_UP, presses=2)
                 if command == "down":

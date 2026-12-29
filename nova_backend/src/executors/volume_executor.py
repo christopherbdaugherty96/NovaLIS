@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import platform
+
 from src.actions.action_result import ActionResult
 from src.system_control.system_control_executor import SystemControlExecutor
 
@@ -61,6 +64,27 @@ class VolumeExecutor:
             return ActionResult.failure(
                 "That volume command is not available on this device right now.",
                 **common_meta,
+            )
+
+        if platform.system() == "Windows" and os.getenv("NOVA_CORE_AUDIO") == "1":
+            from src.system_control.endpoint_volume import request as endpoint_request
+
+            status = endpoint_request(action, level)
+            data = {
+                "action": action,
+                "endpoint_status": status,
+                "os_state_verified": status in {"changed", "unchanged"},
+                "effect_verified": False,
+            }
+            if not data["os_state_verified"]:
+                message = ("The endpoint may have changed. I couldn't verify its state."
+                           if status == "uncertain" else "Windows endpoint control unavailable.")
+                return ActionResult.failure(message, data=data, **common_meta)
+            data.update(request_accepted=True, outcome_state="accepted_unverified")
+            message = ("Windows already reported the requested audio state."
+                       if status == "unchanged" else "Windows reported the requested audio state after the change.")
+            return ActionResult.ok(
+                message=message, data=data, outcome_reason="Audible output was not verified.", **common_meta
             )
 
         if action in {"up", "down"}:
