@@ -99,7 +99,7 @@ class WeatherService:
 
     def _format_temp(self, value: object) -> str:
         try:
-            return f"{round(float(value))}F"
+            return f"{round(_temperature(value))}F"
         except Exception:
             return "n/a"
 
