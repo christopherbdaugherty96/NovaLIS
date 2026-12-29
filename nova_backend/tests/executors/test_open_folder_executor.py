@@ -217,3 +217,26 @@ def test_open_folder_executor_does_not_verify_same_title_for_different_path(
     assert "file manager" in result.message.lower()
     assert "File Explorer" not in result.message
     assert not result.message.lower().startswith("opened")
+
+
+def test_routed_presets_require_directory():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from src.executors import open_folder_executor as folders
+    from src.governor import governor_mediator as mediator
+
+    executor = folders.OpenFolderExecutor()
+    with (
+        patch.object(mediator, "_load_enabled_capability_ids", return_value={22}),
+        patch.object(Path, "exists", return_value=True),
+        patch.object(Path, "is_dir", return_value=False),
+        patch.object(executor.system_control, "open_path_result") as launch,
+    ):
+        for name in ("documents", "downloads", "desktop", "pictures"):
+            parsed = mediator.GovernorMediator.parse_governed_invocation(f"open {name}")
+            assert parsed.capability_id == 22 and parsed.params == {"target": name}
+            request = SimpleNamespace(params=parsed.params, request_id="synthetic")
+            result = executor.execute(request)
+            launch.assert_not_called()
+            assert not result.success and result.data["outcome_state"] == "rejected"

@@ -214,7 +214,7 @@ class OpenFolderExecutor:
                 data=self._rejected_data(),
                 request_id=request.request_id,
             )
-        if not folder.exists():
+        if not folder.is_dir():
             return ActionResult.failure(
                 f"The {target} folder was not found on this system.",
                 data=self._rejected_data(requested_path=str(folder)),
