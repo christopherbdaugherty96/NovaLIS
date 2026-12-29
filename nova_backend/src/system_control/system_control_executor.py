@@ -145,23 +145,23 @@ class SystemControlExecutor:
         return SystemControlExecutor._run(["osascript", "-e", script], timeout=timeout)
 
     @classmethod
-    def _get_windows_brightness(cls) -> int | None:
-        script = "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness"
-        output = cls._run_capture(["powershell", "-NoProfile", "-Command", script], timeout=5)
-        for line in output.splitlines():
-            value = line.strip()
-            if value.isdigit():
-                return max(0, min(int(value), 100))
-        return None
+    def _set_windows_brightness(cls, command: str, level: int | None) -> bool:
+        if command == "set":
+            if level is None or not 0 <= int(level) <= 100:
+                return False
+            target = str(int(level))
+        elif command == "up":
+            target = "[Math]::Min(100, $current + 10)"
+        elif command == "down":
+            target = "[Math]::Max(0, $current - 10)"
+        else:
+            return False
 
-    @classmethod
-    def _set_windows_brightness(cls, value: int) -> bool:
-        bounded = max(0, min(int(value), 100))
-        script = (
-            "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods)"
-            f".WmiSetBrightness(1,{bounded})"
+        script = _WINDOWS_BRIGHTNESS.replace("__TARGET__", target)
+        output = cls._run_capture(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=5
         )
-        return cls._run(["powershell", "-NoProfile", "-Command", script], timeout=5)
+        return output == "matched"
 
     @staticmethod
     def _parse_float(text: str) -> float | None:
@@ -445,16 +445,7 @@ class SystemControlExecutor:
                 return True
 
             if system == "Windows":
-                current = self._get_windows_brightness()
-                if command == "up":
-                    target = 55 if current is None else current + 10
-                    return self._set_windows_brightness(target)
-                if command == "down":
-                    target = 45 if current is None else current - 10
-                    return self._set_windows_brightness(target)
-                if level is None:
-                    return False
-                return self._set_windows_brightness(level)
+                return self._set_windows_brightness(command, level)
 
             return False
         except Exception:
@@ -531,3 +522,32 @@ class SystemControlExecutor:
     def open_path(self, path: Path) -> bool:
         """Compatibility wrapper for callers that only consume acceptance."""
         return self.open_path_result(path).accepted
+
+# Only a single active WMI-controllable panel is supported. Matching WMI
+# readback is not independent proof of a visible effect or a rollback.
+_WINDOWS_BRIGHTNESS = """
+$ErrorActionPreference = 'Stop'
+function Read-Panel {
+    $panels = @(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness | Where-Object Active)
+    if ($panels.Count -ne 1) { throw 'Missing or ambiguous panel' }
+    $panel = $panels[0]
+    if ([string]::IsNullOrWhiteSpace($panel.InstanceName) -or
+        $panel.CurrentBrightness -isnot [byte] -or $panel.CurrentBrightness -gt 100) {
+        throw 'Invalid panel data'
+    }
+    return $panel
+}
+$before = Read-Panel
+$current = [int]$before.CurrentBrightness
+$target = __TARGET__
+$methods = @(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Where-Object Active)
+if ($methods.Count -ne 1 -or $methods[0].InstanceName -cne $before.InstanceName) { exit 1 }
+if ($current -ne $target) {
+    $result = $methods[0].WmiSetBrightness(1, [byte]$target)
+    if ($null -eq $result.ReturnValue -or $result.ReturnValue -ne 0) { exit 1 }
+    Start-Sleep -Milliseconds 1100
+}
+$after = Read-Panel
+if ($after.InstanceName -cne $before.InstanceName -or $after.CurrentBrightness -ne $target) { exit 1 }
+'matched'
+"""
