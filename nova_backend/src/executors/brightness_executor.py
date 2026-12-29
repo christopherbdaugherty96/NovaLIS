@@ -53,7 +53,7 @@ class BrightnessExecutor:
             applied = self.system_control.set_brightness(action, None)
             if not applied:
                 return ActionResult.failure(
-                    message="I couldn't adjust brightness on this device right now.",
+                    message="I couldn't adjust brightness on this device right now. The level may have changed.",
                     **common_meta,
                 )
             direction = "up" if action == "up" else "down"
@@ -76,7 +76,7 @@ class BrightnessExecutor:
             applied = self.system_control.set_brightness("set", value)
             if not applied:
                 return ActionResult.failure(
-                    message="I couldn't set brightness on this device right now.",
+                    message="I couldn't set brightness on this device right now. The level may have changed.",
                     **common_meta,
                 )
             return self._accepted_unverified_result(
