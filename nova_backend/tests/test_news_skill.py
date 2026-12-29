@@ -348,22 +348,62 @@ def test_routed_news_warns_when_refresh_fails_without_retimestamping(monkeypatch
     monkeypatch.setattr(mediator, "_load_enabled_capability_ids", lambda: {56})
     invocation = mediator.GovernorMediator.parse_governed_invocation("news")
     assert invocation.capability_id == 56
+    from copy import deepcopy
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import Mock
+
+    from src.services import news_source_provenance as provenance
+
+    registry = provenance.NewsSourceProvenanceRegistry()
+    issue = Mock(wraps=registry.issue)
+    monkeypatch.setattr(registry, "issue", issue)
+    monkeypatch.setattr(provenance, "news_source_provenance_registry", registry)
     summary = "Cloudvale opens a library."
+    item = {
+        "title": summary,
+        "source_retrieved": True,
+        "source_provider": "example_news",
+        "url": "https://example.com/story",
+    }
+    now = datetime.now(timezone.utc)
+    ttl = news.NEWS_CACHE_TTL_SECONDS
     widget = {
         "type": "news",
         "summary": summary,
-        "items": [{"title": summary, "source_retrieved": True}],
+        "items": [item],
+        "categories": {"local": {"items": [dict(item, source_provenance="prior")]}},
         "status": "ok",
-        "fetched_at": "2026-01-01T12:00:00+00:00",
+        "fetched_at": (now - timedelta(seconds=ttl + 1)).isoformat(),
+        "cache_ttl_seconds": ttl,
     }
+    original = deepcopy(widget)
     monkeypatch.setattr(news, "_result_cache", {"news": (time.time() - 1, summary, widget)})
     monkeypatch.setattr(news, "fetch_rss_headlines", unavailable)
     monkeypatch.setattr(NewsSkill, "SOURCES", [{"name": "Example", "feed": "https://example.com/rss"}])
     monkeypatch.setattr(NewsSkill, "CATEGORY_GROUPS", [])
-    request = SimpleNamespace(params=invocation.params, request_id="synthetic")
+    request = SimpleNamespace(params=dict(invocation.params, session_id="synthetic"), request_id="synthetic")
     result = NewsSnapshotExecutor().execute(request)
     data = result.data["widget"]
     assert result.success and data["status"] == "stale"
     assert data["fetched_at"] == widget["fetched_at"] and widget["summary"] == summary
     for text in (result.message, data["summary"]):
         assert "cached" in text.lower() and "refresh failed" in text.lower() and summary in text
+    issue.assert_not_called()
+    assert widget == original
+    assert "source_provenance" not in data["items"][0]
+    assert "source_provenance" not in data["categories"]["local"]["items"][0]
+    assert "Refresh news" in result.message and "for follow-up" not in result.message
+    assert result.data["follow_up_prompts"] == ["news"]
+
+    news._result_cache["news"] = (time.time() - ttl - 1, summary, widget)
+    expired = NewsSnapshotExecutor().execute(request)
+    assert not expired.success and expired.data["widget"]["status"] == "unavailable"
+    issue.assert_not_called()
+
+    fresh = dict(widget, fetched_at=now.isoformat())
+    news._result_cache["news"] = (time.time() + ttl, summary, fresh)
+    current = NewsSnapshotExecutor().execute(request)
+    assert current.success and "refresh failed" not in current.message.lower()
+    assert "for follow-up" in current.message
+    assert current.data["widget"]["items"][0]["source_provenance"]
+    assert issue.called
