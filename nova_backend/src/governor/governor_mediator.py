@@ -156,7 +156,7 @@ def _platform_supports_media_action(action: str) -> bool:
     command = (action or "").strip().lower()
     if command not in {"play", "pause", "resume"}:
         return False
-    return platform.system() in {"Linux", "Darwin", "Windows"}
+    return platform.system() in {"Linux", "Darwin"}
 
 
 def normalize_intent_apostrophes(text: str) -> str:

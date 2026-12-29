@@ -7,6 +7,7 @@ from src.executors.volume_executor import VolumeExecutor
 
 
 def test_media_executor_uses_system_control(monkeypatch):
+    monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Linux")
     executor = MediaExecutor()
     seen: dict[str, str] = {}
 
@@ -29,6 +30,7 @@ def test_media_executor_uses_system_control(monkeypatch):
 
 @pytest.mark.parametrize("action", ["play", "pause", "resume"])
 def test_media_executor_does_not_claim_an_unverified_effect(monkeypatch, action):
+    monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Linux")
     executor = MediaExecutor()
     monkeypatch.setattr(executor.system_control, "control_media", lambda *_args: True)
 
@@ -179,6 +181,7 @@ def test_volume_executor_does_not_claim_an_unverified_effect(
 
 
 def test_media_executor_fails_when_system_control_cannot_apply(monkeypatch):
+    monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Linux")
     executor = MediaExecutor()
     monkeypatch.setattr(executor.system_control, "control_media", lambda *_args, **_kwargs: False)
 

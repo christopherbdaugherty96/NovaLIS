@@ -889,8 +889,8 @@ def test_search_clarification_roundtrip_by_session():
     assert second.params["query"] == "OpenAI GPT-5.4 release notes"
 
 
-def test_mediator_allows_windows_media_but_refuses_mute(monkeypatch):
-    from src.governor.governor_mediator import Clarification, GovernorMediator, Invocation
+def test_mediator_refuses_windows_mute_and_media(monkeypatch):
+    from src.governor.governor_mediator import Clarification, GovernorMediator
 
     monkeypatch.setattr("src.governor.governor_mediator.platform.system", lambda: "Windows")
     for text in ("mute", "unmute", "sound off"):
@@ -898,9 +898,10 @@ def test_mediator_allows_windows_media_but_refuses_mute(monkeypatch):
         assert isinstance(result, Clarification)
         assert result.capability_id == 19
 
-    pause = GovernorMediator.parse_governed_invocation("pause")
-    assert isinstance(pause, Invocation)
-    assert pause.capability_id == 20
+    for text in ("play", "pause", "resume", "pause the music"):
+        result = GovernorMediator.parse_governed_invocation(text)
+        assert isinstance(result, Clarification)
+        assert result.capability_id == 20
 
 
 def test_mediator_keeps_supported_volume_and_media_actions_on_supported_platforms(monkeypatch):
