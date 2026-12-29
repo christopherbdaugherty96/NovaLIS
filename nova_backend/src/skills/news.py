@@ -349,6 +349,8 @@ class NewsSkill(BaseSkill):
         cached_widget["served_from_cache"] = True
         if expired:
             cached_widget["status"] = "stale"
+            message = f"News refresh failed. Showing cached headlines that may be out of date. {message}"
+            cached_widget["summary"] = message
         return SkillResult(
             success=True,
             message=message,

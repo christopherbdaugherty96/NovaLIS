@@ -331,3 +331,39 @@ def test_news_counts_canonical_publishers_across_top_and_category_feeds(monkeypa
     assert "Loaded 2 sources." in widget["summary"]
     assert [item["source"] for item in widget["items"]] == ["BBC World", "NPR"]
     assert [item["source"] for item in widget["categories"]["politics"]["items"]] == ["BBC Politics", "NPR Politics"]
+
+
+def test_routed_news_warns_when_refresh_fails_without_retimestamping(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from src.executors.info_snapshot_executor import NewsSnapshotExecutor
+    from src.governor import governor_mediator as mediator
+    from src.governor.exceptions import NetworkMediatorError
+    from src.skills import news
+
+    async def unavailable(*_args, **_kwargs):
+        raise NetworkMediatorError("offline")
+
+    monkeypatch.setattr(mediator, "_load_enabled_capability_ids", lambda: {56})
+    invocation = mediator.GovernorMediator.parse_governed_invocation("news")
+    assert invocation.capability_id == 56
+    summary = "Cloudvale opens a library."
+    widget = {
+        "type": "news",
+        "summary": summary,
+        "items": [{"title": summary, "source_retrieved": True}],
+        "status": "ok",
+        "fetched_at": "2026-01-01T12:00:00+00:00",
+    }
+    monkeypatch.setattr(news, "_result_cache", {"news": (time.time() - 1, summary, widget)})
+    monkeypatch.setattr(news, "fetch_rss_headlines", unavailable)
+    monkeypatch.setattr(NewsSkill, "SOURCES", [{"name": "Example", "feed": "https://example.com/rss"}])
+    monkeypatch.setattr(NewsSkill, "CATEGORY_GROUPS", [])
+    request = SimpleNamespace(params=invocation.params, request_id="synthetic")
+    result = NewsSnapshotExecutor().execute(request)
+    data = result.data["widget"]
+    assert result.success and data["status"] == "stale"
+    assert data["fetched_at"] == widget["fetched_at"] and widget["summary"] == summary
+    for text in (result.message, data["summary"]):
+        assert "cached" in text.lower() and "refresh failed" in text.lower() and summary in text
