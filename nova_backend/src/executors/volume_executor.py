@@ -107,7 +107,7 @@ class VolumeExecutor:
             applied = self._apply_volume("set", value)
             if not applied:
                 return ActionResult.failure(
-                    message="I couldn't set volume on this device right now.",
+                    message="I couldn't set volume as requested. The level may have changed.",
                     **common_meta,
                 )
             return self._accepted_unverified_result(

@@ -184,7 +184,7 @@ class SystemControlExecutor:
         if command in {"up", "down", "set"}:
             return system in {"Linux", "Darwin", "Windows"}
         if command in {"mute", "unmute"}:
-            return system in {"Linux", "Darwin", "Windows"}
+            return system in {"Linux", "Darwin"}
         return False
 
     @staticmethod
@@ -327,15 +327,15 @@ class SystemControlExecutor:
                 if command == "down":
                     return self._send_windows_volume_key(self.VK_VOLUME_DOWN, presses=2)
                 if command in {"mute", "unmute"}:
-                    # VK_VOLUME_MUTE is a toggle. Send it — the OS handles
-                    # the current mute state internally.
-                    return self._send_windows_volume_key(self.VK_VOLUME_MUTE)
+                    # A toggle cannot safely implement a desired state without readback.
+                    return False
                 if command == "set" and level is not None:
                     bounded = self._clamp_percent(level)
-                    # Coarse deterministic set: drive down to floor, then step up.
                     if not self._send_windows_volume_key(self.VK_VOLUME_DOWN, presses=60):
                         return False
                     up_presses = max(0, round(bounded / 2))
+                    if up_presses == 0:
+                        return True
                     return self._send_windows_volume_key(self.VK_VOLUME_UP, presses=up_presses)
                 return False
 

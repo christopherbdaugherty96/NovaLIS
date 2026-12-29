@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from src.system_control.system_control_executor import (
     OpenPathLaunchState,
     SystemControlExecutor,
@@ -214,23 +213,28 @@ def test_windows_volume_up_remains_supported(monkeypatch):
     assert calls == [(SystemControlExecutor.VK_VOLUME_UP, 2)]
 
 
-def test_windows_mute_commands_use_vk_volume_mute(monkeypatch):
+def test_windows_mute_commands_never_toggle(monkeypatch):
     executor = SystemControlExecutor()
-    calls: list[tuple[int, int]] = []
-
+    calls = []
     monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Windows")
-    monkeypatch.setattr(
-        SystemControlExecutor,
-        "_send_windows_volume_key",
-        classmethod(lambda cls, vk_code, presses=1: calls.append((vk_code, presses)) or True),
-    )
+    monkeypatch.setattr(executor, "_send_windows_volume_key", lambda key: calls.append(key) or True)
+    for action in ("mute", "mute", "unmute", "unmute"):
+        assert executor.set_volume(action) is False
+        assert not executor.supports_explicit_volume_action(action)
+    assert calls == []
 
-    assert executor.set_volume("mute") is True
-    assert executor.set_volume("unmute") is True
-    assert calls == [
-        (SystemControlExecutor.VK_VOLUME_MUTE, 1),
-        (SystemControlExecutor.VK_VOLUME_MUTE, 1),
-    ]
+
+@pytest.mark.parametrize(("level", "up"), [(0, 0), (1, 0), (40, 20), (100, 50)])
+def test_windows_set_key_sequence(monkeypatch, level, up):
+    import src.system_control.system_control_executor as mod
+
+    events = []
+    keyboard = SimpleNamespace(keybd_event=lambda key, scan, flags, extra: events.append((key, flags)))
+    monkeypatch.setattr(mod, "ctypes", SimpleNamespace(windll=SimpleNamespace(user32=keyboard)))
+    monkeypatch.setattr(mod.platform, "system", lambda: "Windows")
+    executor = SystemControlExecutor()
+    assert executor.set_volume("set", level)
+    assert events == [(0xAE, 0), (0xAE, 2)] * 60 + [(0xAF, 0), (0xAF, 2)] * up
 
 
 def test_windows_media_commands_use_vk_media_play_pause(monkeypatch):

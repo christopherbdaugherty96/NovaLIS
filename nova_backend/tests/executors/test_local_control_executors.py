@@ -123,6 +123,7 @@ def test_brightness_executor_fails_when_system_control_cannot_apply(monkeypatch)
 
 
 def test_volume_executor_supports_mute(monkeypatch):
+    monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Darwin")
     executor = VolumeExecutor()
     seen: dict[str, str] = {}
 
@@ -160,6 +161,7 @@ def test_volume_executor_does_not_claim_an_unverified_effect(
     forbidden_claim,
     expected_fragment,
 ):
+    monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Linux")
     executor = VolumeExecutor()
     monkeypatch.setattr(executor.system_control, "set_volume", lambda *_args, **_kwargs: True)
 
