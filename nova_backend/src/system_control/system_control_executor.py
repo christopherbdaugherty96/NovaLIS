@@ -192,7 +192,7 @@ class SystemControlExecutor:
         command = (action or "").strip().lower()
         if command not in {"play", "pause", "resume"}:
             return False
-        return platform.system() in {"Linux", "Darwin", "Windows"}
+        return platform.system() in {"Linux", "Darwin"}
 
     @classmethod
     def _set_volume_linux(cls, action: str, level: int | None = None) -> bool:
@@ -371,9 +371,9 @@ class SystemControlExecutor:
                 return self._run_applescript('tell application "System Events" to key code 16')
 
             if system == "Windows":
-                # VK_MEDIA_PLAY_PAUSE is a toggle key that works across
-                # media applications on Windows.
-                return self._send_windows_volume_key(self.VK_MEDIA_PLAY_PAUSE)
+                # The global play/pause key can reverse an already correct state.
+                # No target-specific playback state is available here.
+                return False
 
             return False
         except Exception:

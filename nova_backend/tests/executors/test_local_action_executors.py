@@ -65,19 +65,20 @@ def test_brightness_executor_returns_canonical_unverified_metadata(monkeypatch):
     assert "turned" not in result.message.lower()
 
 
-def test_media_executor_handles_pause_on_windows(monkeypatch):
+def test_windows_media_executor_refuses_before_dispatch(monkeypatch):
     executor = MediaExecutor()
+    calls = []
     monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Windows")
-    monkeypatch.setattr(
-        executor.system_control, "control_media", lambda action: True
-    )
-
-    result = executor.execute(ActionRequest(capability_id=20, params={"action": "pause"}))
-
-    assert result.success is True
-    assert result.authority_class == "reversible_local"
-    assert result.external_effect is False
-    assert result.reversible is True
+    monkeypatch.setattr(executor.system_control, "control_media", lambda action: calls.append(action) or True)
+    for action in ("play", "pause", "resume"):
+        result = executor.execute(ActionRequest(capability_id=20, params={"action": action}))
+        assert not result.success
+        assert result.authority_class == "reversible_local"
+        assert result.external_effect is False
+        assert result.reversible is True
+    invalid = executor.execute(ActionRequest(capability_id=20, params={"action": "toggle"}))
+    assert not invalid.success and "Invalid media command" in invalid.message
+    assert calls == []
 
 
 def test_open_folder_executor_returns_canonical_local_metadata(monkeypatch, tmp_path: Path):

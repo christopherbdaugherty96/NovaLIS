@@ -237,22 +237,13 @@ def test_windows_set_key_sequence(monkeypatch, level, up):
     assert events == [(0xAE, 0), (0xAE, 2)] * 60 + [(0xAF, 0), (0xAF, 2)] * up
 
 
-def test_windows_media_commands_use_vk_media_play_pause(monkeypatch):
+@pytest.mark.parametrize("action", ["play", "pause", "resume"])
+def test_windows_media_never_toggles_for_explicit_state(monkeypatch, action):
     executor = SystemControlExecutor()
-    calls: list[tuple[int, int]] = []
-
+    calls = []
     monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Windows")
-    monkeypatch.setattr(
-        SystemControlExecutor,
-        "_send_windows_volume_key",
-        classmethod(lambda cls, vk_code, presses=1: calls.append((vk_code, presses)) or True),
-    )
-
-    assert executor.control_media("play") is True
-    assert executor.control_media("pause") is True
-    assert executor.control_media("resume") is True
-    assert calls == [
-        (SystemControlExecutor.VK_MEDIA_PLAY_PAUSE, 1),
-        (SystemControlExecutor.VK_MEDIA_PLAY_PAUSE, 1),
-        (SystemControlExecutor.VK_MEDIA_PLAY_PAUSE, 1),
-    ]
+    monkeypatch.setattr(executor, "_send_windows_volume_key", lambda key: calls.append(key) or True)
+    results = [executor.control_media(action) for _ in range(2)]
+    assert calls == []
+    assert results == [False, False]
+    assert not executor.supports_explicit_media_action(action)
