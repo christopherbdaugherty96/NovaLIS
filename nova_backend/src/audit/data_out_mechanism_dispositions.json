@@ -678,7 +678,7 @@
     },
     {
       "path": "nova_backend/src/system_control/system_control_executor.py",
-      "line": 354,
+      "line": 358,
       "column": 19,
       "mechanism": "executable_discovery",
       "symbol": "shutil.which",
@@ -688,7 +688,7 @@
     },
     {
       "path": "nova_backend/src/system_control/system_control_executor.py",
-      "line": 390,
+      "line": 394,
       "column": 19,
       "mechanism": "executable_discovery",
       "symbol": "shutil.which",
@@ -698,7 +698,7 @@
     },
     {
       "path": "nova_backend/src/system_control/system_control_executor.py",
-      "line": 391,
+      "line": 395,
       "column": 23,
       "mechanism": "executable_discovery",
       "symbol": "shutil.which",
@@ -708,7 +708,7 @@
     },
     {
       "path": "nova_backend/src/system_control/system_control_executor.py",
-      "line": 419,
+      "line": 423,
       "column": 19,
       "mechanism": "executable_discovery",
       "symbol": "shutil.which",
@@ -718,7 +718,7 @@
     },
     {
       "path": "nova_backend/src/system_control/system_control_executor.py",
-      "line": 469,
+      "line": 473,
       "column": 16,
       "mechanism": "application_handoff",
       "symbol": "os.startfile",
@@ -728,7 +728,7 @@
     },
     {
       "path": "nova_backend/src/system_control/system_control_executor.py",
-      "line": 493,
+      "line": 497,
       "column": 24,
       "mechanism": "process_delegation",
       "symbol": "subprocess.run",

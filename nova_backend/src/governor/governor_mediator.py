@@ -148,7 +148,7 @@ def _platform_supports_volume_action(action: str) -> bool:
     if command in {"up", "down", "set"}:
         return system in {"Linux", "Darwin", "Windows"}
     if command in {"mute", "unmute"}:
-        return system in {"Linux", "Darwin"}
+        return system in {"Linux", "Darwin"} or (system == "Windows" and os.getenv("NOVA_CORE_AUDIO") == "1")
     return False
 
 
