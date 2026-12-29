@@ -89,7 +89,9 @@ def _build_snapshot_message(capability_id: int, widget: dict[str, Any], fallback
         items = list(widget.get("items") or [])
         summary = str(widget.get("summary") or "").strip()
         lines = [summary or fallback]
-        if items:
+        if widget.get("status") == "stale":
+            lines.append("Cached headlines only. Refresh news before retrieving current articles.")
+        elif items:
             lines.append(f"Loaded {len(items)} headline(s) for follow-up.")
             lines.append("Try next: summarize headline 1, more on story 1, or daily brief.")
         return "\n".join(lines)
@@ -188,6 +190,7 @@ class NewsSnapshotExecutor:
             )
         widget = getattr(result, "widget_data", None)
         safe_widget = deepcopy(widget) if isinstance(widget, dict) else _fallback_widget(56)
+        stale = safe_widget.get("status") == "stale"
         if getattr(result, "success", False):
             self._attach_source_provenance(safe_widget, request)
         fallback_message = str(getattr(result, "message", "") or "News is currently unavailable.").strip()
@@ -195,7 +198,7 @@ class NewsSnapshotExecutor:
         if getattr(result, "success", False):
             return ActionResult.ok(
                 message=message,
-                data={"widget": safe_widget, "follow_up_prompts": _follow_up_prompts(56)},
+                data={"widget": safe_widget, "follow_up_prompts": ["news"] if stale else _follow_up_prompts(56)},
                 request_id=request.request_id,
                 authority_class="read_only",
                 external_effect=False,
@@ -218,7 +221,8 @@ class NewsSnapshotExecutor:
         session_id = str(params.get("session_id") or "").strip()
         fetched_at = widget.get("fetched_at")
         ttl_seconds = widget.get("cache_ttl_seconds")
-        if not session_id or not fetched_at or not ttl_seconds:
+        stale = widget.get("status") == "stale"
+        if not stale and (not session_id or not fetched_at or not ttl_seconds):
             return
 
         collections: list[list[Any]] = []
@@ -233,7 +237,12 @@ class NewsSnapshotExecutor:
 
         for collection in collections:
             for item in collection:
-                if not isinstance(item, dict) or item.get("source_retrieved") is not True:
+                if not isinstance(item, dict):
+                    continue
+                if stale:
+                    item.pop("source_provenance", None)
+                    continue
+                if item.get("source_retrieved") is not True:
                     continue
                 try:
                     item["source_provenance"] = news_source_provenance_registry.issue(
