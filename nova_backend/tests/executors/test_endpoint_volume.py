@@ -100,6 +100,7 @@ def test_receipt(monkeypatch):
 
 
 def test_apartment(monkeypatch):
+    monkeypatch.setattr(audio, "_binding", None)
     events = []
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setitem(sys.modules, "comtypes", None)
@@ -131,6 +132,22 @@ def test_sdk_layout_without_com(monkeypatch):
     mod = runpy.run_path(str(Path(audio.__file__).with_name("_endpoint_com.py")))
     for name, count in [("IMMDeviceEnumerator", 5), ("IMMDevice", 4), ("IAudioEndpointVolume", 18)]:
         assert len(mod[name]._methods_) == count
+    # Exercise the SDK void** activation boundary with inert ctypes storage.
+    volume = mod["IAudioEndpointVolume"]
+    storage = ctypes.c_uint64()
+    activations = []
+
+    class Device:
+        def Activate(self, iid, context, params, out):
+            activations.append((iid._obj.value, context, params))
+            ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(storage)
+
+    bound = object.__new__(mod["Endpoint"])
+    bound.default = lambda: (Device(), "A")
+    assert bound.open() == "A"
+    assert activations == [("{5CDF2C82-841E-4546-9722-0CF74078229A}", 1, None)]
+    assert ctypes.cast(bound.volume, ctypes.c_void_p).value == ctypes.addressof(storage)
+    assert isinstance(bound.volume, ctypes.POINTER(volume))
     methods = mod["IAudioEndpointVolume"]._methods_
     assert [methods[i][0] for i in (4, 6, 11, 12)] == [
         "SetMasterVolumeLevelScalar",
@@ -185,3 +202,48 @@ def test_no_keyboard_fallback(monkeypatch):
         controller, "_send_windows_volume_key", lambda *a, **kw: pytest.fail("key fallback")
     )
     assert not controller.set_volume("set", 50)
+
+
+def test_worker_requires_priming_and_refuses_overlap(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    events = []
+    entered, release = threading.Event(), threading.Event()
+    fake = SimpleNamespace(
+        CoInitialize=lambda: events.append(("init", threading.get_ident())),
+        CoUninitialize=lambda: events.append(("exit", threading.get_ident())),
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "comtypes", fake)
+    monkeypatch.setattr(audio, "_binding", None)
+
+    def transaction(*args):
+        entered.set()
+        assert release.wait(3)
+        return "changed"
+
+    monkeypatch.setattr(audio, "_transaction", transaction)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(audio.request, "up", None).result() == "unavailable"
+        assert not events and audio._binding is None
+        audio.prepare()
+        work = pool.submit(audio.request, "up", None)
+        try:
+            assert entered.wait(2)
+            assert audio.request("down", None) == "unavailable"
+        finally:
+            release.set()
+        assert work.result() == "changed"
+    assert events == [("init", events[0][1]), ("exit", events[0][1])]
+    assert events[0][1] != threading.get_ident()
+
+
+def test_failed_apartment_init_never_uninitializes(monkeypatch):
+    def fail():
+        raise OSError
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(audio, "_binding", SimpleNamespace(CoInitialize=fail))
+    assert audio.request("mute", None) == "unavailable"
+    assert not audio._lock.locked()

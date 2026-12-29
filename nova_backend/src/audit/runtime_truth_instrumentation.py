@@ -306,6 +306,9 @@ def install_runtime_truth_instrumentation(auditor: ModuleType) -> None:
             if directory.exists():
                 paths.update(directory.rglob("*.py"))
 
+        for name in ("system_control_executor.py", "_endpoint_com.py", "endpoint_volume.py"):
+            paths.add(source_root / "system_control" / name)
+
         paths.add(Path(auditor.__file__).resolve())
         paths.add(Path(__file__).resolve())
         return frozenset(path.resolve() for path in paths)
@@ -343,7 +346,7 @@ def install_runtime_truth_instrumentation(auditor: ModuleType) -> None:
             json.dumps(registry_enabled_ids, sort_keys=True).encode("utf-8")
         ).hexdigest()
         paths = auditor._fingerprinted_runtime_surface_paths()
-        source_families = list(_FINGERPRINT_EXTRA_SOURCE_DIRS)
+        source_families = [*_FINGERPRINT_EXTRA_SOURCE_DIRS, "system_control"]
         payload = {
             "enabled_capability_ids": registry_enabled_ids,
             "runtime_surface_hash": runtime_surface_hash,
@@ -395,7 +398,7 @@ def install_runtime_truth_instrumentation(auditor: ModuleType) -> None:
             "runtime_surface_file_count": len(
                 auditor._fingerprinted_runtime_surface_paths()
             ),
-            "source_families": list(_FINGERPRINT_EXTRA_SOURCE_DIRS),
+            "source_families": [*_FINGERPRINT_EXTRA_SOURCE_DIRS, "system_control"],
         }
         return report
 

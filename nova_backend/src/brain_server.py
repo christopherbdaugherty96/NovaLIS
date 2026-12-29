@@ -4096,6 +4096,10 @@ async def invoke_governed_capability(
     else:
         trusted_params.pop("session_id", None)
     try:
+        if capability_id == 19 and os.getenv("NOVA_CORE_AUDIO") == "1" and governor.registry.is_enabled(19):
+            from src.system_control.endpoint_volume import prepare
+
+            prepare()
         return await asyncio.to_thread(
             governor.handle_governed_invocation,
             capability_id,

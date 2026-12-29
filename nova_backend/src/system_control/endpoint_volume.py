@@ -1,6 +1,7 @@
 """Opt-in Windows endpoint state checks. No keyboard fallback or automatic rollback."""
 
 import sys
+import threading
 
 EPSILON = 0.00001
 
@@ -52,16 +53,39 @@ def _transaction(action, level):
         return "unavailable"
 
 
-def request(action, level):
-    if sys.platform != "win32":
-        return "unavailable"
+_lock = threading.Lock()
+_binding = None
+
+
+def prepare():
+    # comtypes initializes the importing thread and registers a process-exit
+    # uninitializer. Only the main thread may prime this adapter.
+    global _binding
+    if sys.platform != "win32" or threading.current_thread() is not threading.main_thread():
+        return
     try:
         import comtypes
-
-        comtypes.CoInitialize()
     except Exception:
+        return
+    _binding = comtypes
+
+
+def request(action, level):
+    if sys.platform != "win32" or not _lock.acquire(blocking=False):
         return "unavailable"
     try:
-        return _transaction(action, level)
+        if _binding is None:
+            prepare()
+        binding = _binding
+        if binding is None:
+            return "unavailable"
+        try:
+            binding.CoInitialize()
+        except Exception:
+            return "unavailable"
+        try:
+            return _transaction(action, level)
+        finally:
+            binding.CoUninitialize()
     finally:
-        comtypes.CoUninitialize()
+        _lock.release()
