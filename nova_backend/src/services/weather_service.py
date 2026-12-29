@@ -1,6 +1,7 @@
 # src/services/weather_service.py
 
 import asyncio
+import math
 import os
 import re
 from typing import Dict, Optional
@@ -62,6 +63,15 @@ def _weather_disclosure_classifier(
         )
 
     return classify
+
+
+def _temperature(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError("Missing or invalid weather temperature")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite weather temperature")
+    return number
 
 
 class WeatherService:
@@ -240,7 +250,7 @@ class WeatherService:
         current = payload.get("currentConditions", {}) or {}
         days = payload.get("days") or []
         target_day = days[0] if isinstance(days, list) and days and isinstance(days[0], dict) else {}
-        if self.scope == "tomorrow" and target_day:
+        if self.scope == "tomorrow":
             current = target_day
         resolved = self._clean_text(payload.get("resolvedAddress", "Unknown location"), limit=80)
         forecast = self._build_forecast(payload)
@@ -250,16 +260,10 @@ class WeatherService:
         if raw_temp is None and self.scope == "tomorrow":
             high = current.get("tempmax")
             low = current.get("tempmin")
-            try:
-                raw_temp = (float(high) + float(low)) / 2
-            except (TypeError, ValueError):
-                raw_temp = high if high is not None else low
-        if raw_temp is None:
-            raw_temp = 0
-        try:
-            temperature = float(raw_temp)
-        except Exception:
-            temperature = 0.0
+            bounds = [_temperature(v) for v in (high, low) if v is not None]
+            if bounds:
+                raw_temp = sum(bounds) / len(bounds)
+        temperature = _temperature(raw_temp)
 
         condition = self._clean_text(current.get("conditions", "Unknown"), limit=80) or "Unknown"
         location = self._clean_text((resolved.split(",")[0] if resolved else ""), limit=48) or "Unknown"
