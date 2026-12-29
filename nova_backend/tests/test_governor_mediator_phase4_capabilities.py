@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 
 
-def test_volume_media_brightness_parsing():
+def test_volume_media_brightness_parsing(monkeypatch):
+    monkeypatch.setattr("src.governor.governor_mediator.platform.system", lambda: "Linux")
     from src.governor.governor_mediator import Clarification, GovernorMediator, Invocation
 
     inv = GovernorMediator.parse_governed_invocation("volume up")
@@ -888,14 +889,14 @@ def test_search_clarification_roundtrip_by_session():
     assert second.params["query"] == "OpenAI GPT-5.4 release notes"
 
 
-def test_mediator_allows_windows_media_and_mute(monkeypatch):
-    from src.governor.governor_mediator import GovernorMediator, Invocation
+def test_mediator_allows_windows_media_but_refuses_mute(monkeypatch):
+    from src.governor.governor_mediator import Clarification, GovernorMediator, Invocation
 
     monkeypatch.setattr("src.governor.governor_mediator.platform.system", lambda: "Windows")
-
-    mute = GovernorMediator.parse_governed_invocation("mute")
-    assert isinstance(mute, Invocation)
-    assert mute.capability_id == 19
+    for text in ("mute", "unmute", "sound off"):
+        result = GovernorMediator.parse_governed_invocation(text)
+        assert isinstance(result, Clarification)
+        assert result.capability_id == 19
 
     pause = GovernorMediator.parse_governed_invocation("pause")
     assert isinstance(pause, Invocation)

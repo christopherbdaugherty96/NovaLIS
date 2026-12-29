@@ -13,23 +13,34 @@ from src.system_control.system_control_executor import (
 )
 
 
-def test_volume_executor_handles_mute_on_windows(monkeypatch):
+def test_volume_executor_refuses_windows_mute(monkeypatch):
     executor = VolumeExecutor()
     monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Windows")
-    monkeypatch.setattr(
-        executor.system_control, "set_volume", lambda action, level=None: True
-    )
+    calls = []
+    monkeypatch.setattr(executor.system_control, "set_volume", lambda **kw: calls.append(kw))
+    for action in ("mute", "unmute"):
+        result = executor.execute(ActionRequest(capability_id=19, params={"action": action}))
+        assert not result.success
+        assert result.authority_class == "reversible_local"
+        assert result.external_effect is False
+        assert "not available" in result.message
+    assert calls == []
 
-    result = executor.execute(ActionRequest(capability_id=19, params={"action": "mute"}))
 
-    assert result.success is True
-    assert result.authority_class == "reversible_local"
-    assert result.external_effect is False
-    assert result.reversible is True
-    assert result.structured_data["outcome_state"] == "accepted_unverified"
-    assert result.structured_data["request_accepted"] is True
-    assert result.structured_data["effect_verified"] is False
-    assert "muted" not in result.message.lower()
+def test_volume_executor_windows_partial_failure(monkeypatch):
+    executor = VolumeExecutor()
+    monkeypatch.setattr("src.system_control.system_control_executor.platform.system", lambda: "Windows")
+    calls = []
+
+    def send(key, presses):
+        calls.append((key, presses))
+        return key == 0xAE
+
+    monkeypatch.setattr(executor.system_control, "_send_windows_volume_key", send)
+    result = executor.execute(ActionRequest(capability_id=19, params={"action": "set", "level": 40}))
+    assert not result.success
+    assert "may have changed" in result.message
+    assert calls == [(0xAE, 60), (0xAF, 20)]
 
 
 def test_brightness_executor_returns_canonical_unverified_metadata(monkeypatch):
