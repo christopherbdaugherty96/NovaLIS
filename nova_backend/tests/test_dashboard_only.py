@@ -1,6 +1,6 @@
 def test_no_probe_or_mutation(monkeypatch):
-    from src.llm import daily_qwen, llm_gateway, llm_manager
     from src.executors.os_diagnostics_executor import OSDiagnosticsExecutor
+    from src.llm import daily_qwen, llm_gateway, llm_manager
 
     monkeypatch.setattr(daily_qwen, "dashboard_only", True)
     monkeypatch.setattr(daily_qwen, "enabled", True)
@@ -20,7 +20,8 @@ def test_no_probe_or_mutation(monkeypatch):
 
 
 def test_dashboard_does_not_attest_or_probe(monkeypatch):
-    from src.llm import daily_qwen, local_ollama_bootstrap as bootstrap
+    from src.llm import daily_qwen
+    from src.llm import local_ollama_bootstrap as bootstrap
 
     monkeypatch.setattr(daily_qwen, "dashboard_only", True)
     calls = []
@@ -30,3 +31,49 @@ def test_dashboard_does_not_attest_or_probe(monkeypatch):
         base_url=daily_qwen.URL, model=daily_qwen.MODEL, request_id="offline", session_id="fixture"
     )
     assert not calls
+
+
+def test_governed_dashboard_status(monkeypatch):
+    from unittest.mock import Mock
+
+    from src.actions.action_result import ActionResult
+    from src.executors.os_diagnostics_executor import OSDiagnosticsExecutor
+    from src.governor.governor import Governor
+    from src.governor.governor_mediator import GovernorMediator
+    from src.llm import daily_qwen, llm_gateway, llm_manager
+
+    monkeypatch.setattr(daily_qwen, "dashboard_only", True)
+    monkeypatch.setattr(daily_qwen, "enabled", True)
+    manager = llm_manager.LLMManager()
+    monkeypatch.setattr(llm_gateway, "llm_manager", manager)
+    monkeypatch.setattr(llm_manager, "llm_manager", manager)
+    network = Mock(side_effect=AssertionError("model network"))
+    monkeypatch.setattr(manager._network, "request_json", network)
+    assert manager.generate("test") is None
+    assert list(manager.generate_stream("test")) == []
+    assert list(llm_gateway.generate_chat_stream(
+        "test", mode="chat", safety_profile="general_chat", request_id="offline"
+    )) == []
+    monkeypatch.delenv("NOVA_RUNTIME_PROFILE", raising=False)
+    gov = Governor()
+    gov._ledger = Mock()
+    inv = GovernorMediator.parse_governed_invocation("what is the system status")
+    assert inv.capability_id == 32
+    execute = Mock(return_value=ActionResult(True, "synthetic status"))
+    monkeypatch.setattr(OSDiagnosticsExecutor, "execute", execute)
+    monkeypatch.setattr(gov.registry, "is_enabled", lambda cid: False)
+    assert not gov.handle_governed_invocation(32, inv.params, session_id="fixture").success
+    execute.assert_not_called()
+    monkeypatch.setattr(gov.registry, "is_enabled", lambda cid: cid == 32)
+    result = gov.handle_governed_invocation(32, inv.params, session_id="fixture")
+    assert result.success, result.message
+    execute.assert_called_once()
+    network.assert_not_called()
+    from src.identity.nova_self_awareness import _status_block
+    status = _status_block()
+    assert "model version mismatch" not in status
+    assert "Model chat is off" in status
+    availability, note, hint, ready = OSDiagnosticsExecutor._model_status_details_uncached()
+    assert availability == "unavailable" and not ready
+    assert "Model chat is off" in note and "Model chat is off" in hint
+    assert llm_gateway.model_status_snapshot()["active_model"] is None

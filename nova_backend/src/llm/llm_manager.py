@@ -217,7 +217,7 @@ class LLMManager:
         return {
             "primary_model": self.model,
             "fallback_model": self.fallback_model or None,
-            "active_model": self.active_model,
+            "active_model": None if daily.dashboard_only else self.active_model,
             "using_fallback": self._using_fallback,
             "inference_blocked": self.inference_blocked,
             "failure_count": self.failure_count,
