@@ -217,6 +217,9 @@ def _startup_ollama_status(*, timeout: float, attempt: int) -> LocalOllamaStartu
 
 def _ensure_ollama() -> bool:
     """Start Ollama only after a trusted probe proves it is genuinely offline."""
+    if os.getenv("NOVA_DASHBOARD_ONLY") == "1":
+        print("[Nova] Dashboard only. Model chat unavailable. No Ollama startup.")
+        return False
     status = _startup_ollama_status(timeout=3, attempt=0)
     if status is LocalOllamaStartupStatus.AVAILABLE:
         return True

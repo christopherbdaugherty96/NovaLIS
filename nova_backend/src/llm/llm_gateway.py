@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 def is_model_update_pending() -> bool:
     """Return whether inference is blocked pending explicit model confirmation."""
-    return bool(getattr(llm_manager, "inference_blocked", False))
+    return not daily.dashboard_only and bool(getattr(llm_manager, "inference_blocked", False))
 
 
 def confirm_model_update() -> bool:
@@ -46,6 +46,8 @@ def generate_chat(
     If *on_chunk* is provided, streams tokens through the callback
     for early UX delivery while still returning the complete text.
     """
+    if daily.dashboard_only:
+        return None
     if daily.enabled and not daily.allowed(safety_profile, request_id):
         return None
 

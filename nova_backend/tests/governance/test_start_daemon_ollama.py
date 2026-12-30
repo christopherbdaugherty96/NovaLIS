@@ -193,3 +193,13 @@ def test_readiness_timeout_stops_admitted_child_and_leaves_unrelated_process(
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=5)
+
+
+def test_dashboard_only_skips_probe_and_launch(monkeypatch):
+    daemon = _load_start_daemon()
+    monkeypatch.setenv("NOVA_DASHBOARD_ONLY", "1")
+    calls = []
+    monkeypatch.setattr(daemon, "_startup_ollama_status", lambda **kw: calls.append("probe"))
+    monkeypatch.setattr(daemon, "spawn_verified_ollama_server", lambda **kw: calls.append("spawn"))
+    assert daemon._ensure_ollama() is False
+    assert calls == []

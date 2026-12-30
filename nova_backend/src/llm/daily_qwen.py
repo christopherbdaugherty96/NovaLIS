@@ -10,7 +10,8 @@ from pathlib import Path
 
 import psutil
 
-enabled = os.getenv("NOVA_DAILY_QWEN") == "1"
+dashboard_only = os.getenv("NOVA_DASHBOARD_ONLY") == "1"
+enabled = dashboard_only or os.getenv("NOVA_DAILY_QWEN") == "1"
 MODEL = "qwen2.5:1.5b"
 URL = "http://127.0.0.1:11434"
 DIGEST = "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b"

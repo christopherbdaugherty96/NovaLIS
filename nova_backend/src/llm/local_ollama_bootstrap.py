@@ -378,6 +378,8 @@ class VerifiedLoopbackOllamaMediator(ModelNetworkMediator):
 
 def build_local_ollama_mediator(base_url: str, model: str) -> ModelNetworkMediator:
     """Create only the trusted Windows Ollama composition, otherwise fail closed."""
+    if daily.dashboard_only:
+        return ModelNetworkMediator()
     try:
         VerifiedLoopbackOllamaMediator._strict_url(
             base_url.rstrip("/") + "/api/tags", "GET"
@@ -404,6 +406,8 @@ def verified_local_ollama_status(
     mediator admits only the attested, fixed-loopback ``GET /api/tags`` shape
     and records the disclosure decision before opening a connection.
     """
+    if daily.dashboard_only:
+        return False
     mediator = build_local_ollama_mediator(base_url, model)
     try:
         response = mediator.request_json(

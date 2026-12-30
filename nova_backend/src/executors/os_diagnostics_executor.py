@@ -689,6 +689,10 @@ class OSDiagnosticsExecutor:
         try:
             from src.llm.llm_manager import llm_manager
 
+            from src.llm.daily_qwen import dashboard_only
+
+            if dashboard_only:
+                return ("unavailable", "Dashboard only. Model chat is off.", "Local commands still require permission.", False)
             active_model = str(getattr(llm_manager, "active_model", llm_manager.model))
             using_fallback = bool(getattr(llm_manager, "_using_fallback", False))
             endpoint_available = bool(llm_manager.health_check())

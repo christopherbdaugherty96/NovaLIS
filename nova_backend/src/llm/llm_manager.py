@@ -170,8 +170,9 @@ class LLMManager:
             self.default_options = dict(daily.OPTIONS)
 
         # Version lock state
-        self.inference_blocked = False
-        self._check_model_version()
+        self.inference_blocked = daily.dashboard_only
+        if not daily.dashboard_only:
+            self._check_model_version()
 
     @property
     def active_model(self) -> str:
@@ -181,6 +182,8 @@ class LLMManager:
 
     def try_recover_primary(self) -> bool:
         """Attempt to switch back to the primary model after fallback."""
+        if daily.dashboard_only:
+            return False
         if getattr(self, "_version_lock_active", False) and not self._confirmed_model_identity_current():
             return False
         if not self._using_fallback:
@@ -357,7 +360,7 @@ class LLMManager:
         Called after user explicitly confirms a model update.
         Writes the new hash and unblocks inference.
         """
-        if not self.inference_blocked:
+        if daily.dashboard_only or not self.inference_blocked:
             return
 
         # Ensure the models/ directory exists
@@ -692,6 +695,8 @@ class LLMManager:
 
     def health_check(self) -> bool:
         """Verify Ollama is running and the model is available."""
+        if daily.dashboard_only:
+            return False
         try:
             response = self._network.request_json(
                 method="GET",
