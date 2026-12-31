@@ -43,7 +43,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from daemon_paths import launcher_directory
-from local_readiness_probe import probe_phase_status
+from local_readiness_probe import probe_phase_status, read_dashboard_model_status
 
 PID_DIR = launcher_directory(PROJECT_ROOT)
 DASHBOARD_ONLY = os.getenv("NOVA_DASHBOARD_ONLY") == "1"
@@ -378,7 +378,10 @@ def start_nova(
     while time.time() - start < STARTUP_TIMEOUT:
         if DASHBOARD_ONLY:
             try:
-                backend = ready_backend(owned, launch.plan.command, _dashboard_listener_pid, _is_running)
+                backend = ready_backend(
+                    owned, launch.plan.command, _dashboard_listener_pid, _is_running,
+                    lambda: read_dashboard_model_status(host=HOST, port=PORT),
+                )
                 running_pid = backend.pid if backend is not None else None
             except Exception as error:
                 print(f"[Nova] ERROR: Dashboard readiness failed ({error}).", file=sys.stderr)
@@ -421,7 +424,7 @@ def start_nova(
                 return 1
             print(f"[Nova] Running at {BASE_URL} (PID {running_pid})")
             if DASHBOARD_ONLY:
-                print("[Nova] Backend only. Dashboard visibility unverified. Model-off mode requested.")
+                print("[Nova] Backend only. Dashboard visibility unverified. Model chat is off.")
             if open_browser and not _open_dashboard(open_as_app=app_window):
                 return 2
             return 0

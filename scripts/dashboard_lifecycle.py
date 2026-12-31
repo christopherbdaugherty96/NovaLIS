@@ -1,5 +1,7 @@
 """Dashboard-only checks shared with the offline package. No process or network I/O."""
 import math
+import os
+import sys
 
 
 def environment(verified_trial):
@@ -58,7 +60,24 @@ def listener_pid(connections, host, port):
     return listener.pid
 
 
-def ready_backend(owned, command, read_listener, probe):
+def verify_interpreter(backend, root, command):
+    """Bind both the reported image and argv[0] to this Python invocation."""
+    def matches(process, expected):
+        argv = process.cmdline()
+        return (os.path.isabs(expected) and argv and tuple(argv[1:]) == command[1:]
+                and os.path.normcase(process.exe()) == os.path.normcase(expected)
+                and os.path.normcase(argv[0]) == os.path.normcase(expected))
+
+    if not matches(root, command[0]):
+        raise RuntimeError("Unexpected dashboard launcher executable or command.")
+    if backend is not root:
+        # Windows venv redirects python.exe to its specific base interpreter.
+        if (backend.ppid() != root.pid or backend.username() != root.username()
+                or not matches(backend, sys._base_executable)):
+            raise RuntimeError("Unexpected dashboard child identity.")
+
+
+def ready_backend(owned, command, read_listener, probe, read_model):
     """Only probe the admitted process or its observed wrapper child."""
     pid = read_listener()
     # A Windows interpreter wrapper may have spawned a child since the last poll.
@@ -69,16 +88,22 @@ def ready_backend(owned, command, read_listener, probe):
         return None
     backend = owned.root if owned.root.pid == pid else owned.children.get(pid)
     # psutil's retained Process checks creation identity as well as PID.
-    if (backend is None or not backend.is_running() or not owned.root.is_running()
-            or tuple(backend.cmdline()[1:]) != command[1:]):
+    if backend is None or not backend.is_running() or not owned.root.is_running():
         raise RuntimeError("Dashboard listener is outside this launch.")
-    if backend is not owned.root:
-        if backend.ppid() != owned.root.pid or backend.username() != owned.root.username():
-            raise RuntimeError("Cannot verify dashboard wrapper or owner.")
-    ready = probe()
-    if read_listener() != pid or not backend.is_running() or not owned.root.is_running():
-        raise RuntimeError("Dashboard listener changed during readiness check.")
-    return backend if ready is True else None
+
+    def recheck():
+        if read_listener() != pid or not backend.is_running() or not owned.root.is_running():
+            raise RuntimeError("Dashboard listener changed during readiness check.")
+        verify_interpreter(backend, owned.root, command)
+
+    verify_interpreter(backend, owned.root, command)
+    healthy = probe()
+    recheck()
+    if healthy is not True:
+        return None
+    readiness(read_model(), visible=False, commands_ready=False)
+    recheck()
+    return backend
 
 
 def verify_shutdown(backend, read_listener, stop):

@@ -142,7 +142,7 @@ def stop_nova() -> int:
 
 
 def _stop_dashboard(psutil) -> int:
-    from dashboard_lifecycle import listener_pid, verify_shutdown
+    from dashboard_lifecycle import listener_pid, verify_interpreter, verify_shutdown
 
     host = os.environ.get("NOVA_HOST", "127.0.0.1").strip()
 
@@ -162,8 +162,9 @@ def _stop_dashboard(psutil) -> int:
         raise RuntimeError("Invalid dashboard ownership record.")
     backend = captured(*fields[:2])
     wrapper = captured(*fields[2:]) if len(fields) == 4 else None
-    if wrapper is not None and backend.ppid() != wrapper.pid:
-        raise RuntimeError("Dashboard wrapper changed.")
+    command = (sys.executable, "-m", "uvicorn", "src.brain_server:app", "--host", host,
+               "--port", str(PORT), "--app-dir", str(BACKEND_DIR))
+    verify_interpreter(backend, wrapper or backend, command)
     verify_shutdown(backend, listener, _stop_process)
     if wrapper is not None:
         # The interpreter wrapper should exit naturally. Never signal it by PID.

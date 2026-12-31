@@ -1,5 +1,6 @@
 """Exercise dashboard-only startup without a server, OS handoff or model."""
 import importlib.util
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -24,20 +25,25 @@ def launch(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVA_RUNTIME_DIR", str(tmp_path))
     start = _script("start_daemon")
     stop = _script("stop_daemon")
-    command = ("python", "-m", "uvicorn", "src.brain_server:app", "--host",
+    command = (sys.executable, "-m", "uvicorn", "src.brain_server:app", "--host",
                start.HOST, "--port", "8000", "--app-dir", str(start.BACKEND_DIR))
     root = Mock(pid=101)
     root.poll.return_value = None
     root.is_running.return_value = True
     root.children.return_value = []
     root.cmdline.return_value = list(command)
+    root.exe.return_value = sys.executable
     root.create_time.return_value = 1000.25
     root.username.return_value = "fixture"
     listener = SimpleNamespace(pid=root.pid, status=psutil.CONN_LISTEN,
                                laddr=SimpleNamespace(ip=start.HOST, port=start.PORT))
     spawn = Mock(return_value=SimpleNamespace(process=root, plan=SimpleNamespace(command=command)))
     probe, evidence, browser = Mock(return_value=True), Mock(), Mock(return_value=True)
-    table = Mock(side_effect=[[], [listener], [listener]])
+    table = Mock(side_effect=[[], [listener], [listener], [listener]])
+    model = Mock(return_value=dict(inference_blocked=True, ready=False, status="unavailable",
+                                  note="Dashboard only. Model chat is off.", active_model=None,
+                                  fallback_model=None, using_fallback=False))
+    monkeypatch.setattr(start, "read_dashboard_model_status", model)
     processes = {root.pid: root, None: root}
     monkeypatch.setattr(psutil, "net_connections", table)
     monkeypatch.setattr(psutil, "Process", lambda pid=None: processes[pid])
@@ -53,7 +59,7 @@ def launch(monkeypatch, tmp_path):
     monkeypatch.setattr(start, "_startup_ollama_status", Mock(side_effect=AssertionError("Ollama")))
     return SimpleNamespace(start=start, stop=stop, root=root, listener=listener, spawn=spawn,
                            probe=probe, evidence=evidence, browser=browser, table=table,
-                           processes=processes, guarded_stop=guarded_stop)
+                           processes=processes, guarded_stop=guarded_stop, model=model)
 
 
 def test_existing_listener_is_never_adopted(launch):
@@ -119,7 +125,8 @@ def test_wrapper_child_ready_then_graceful_stop(launch, capsys, wrapper_exits):
     child.username.return_value = "fixture"
     child.is_running.return_value = True
     child.create_time.return_value = 2000.5
-    child.cmdline.return_value = launch.root.cmdline.return_value
+    child.exe.return_value = sys._base_executable
+    child.cmdline.return_value = [sys._base_executable, *launch.root.cmdline.return_value[1:]]
     launch.root.children.return_value = [child]
     launch.processes[child.pid] = child
     launch.listener.pid = child.pid
@@ -127,7 +134,8 @@ def test_wrapper_child_ready_then_graceful_stop(launch, capsys, wrapper_exits):
     launch.browser.assert_not_called()
     launch.evidence.assert_called_once_with(launch.spawn.return_value, outcome="ready",
                                             listener_pid=child.pid)
-    assert "Dashboard visibility unverified. Model-off mode requested." in capsys.readouterr().out
+    assert "Dashboard visibility unverified. Model chat is off." in capsys.readouterr().out
+    launch.model.assert_called_once_with(host="127.0.0.1", port=8000)
     assert launch.start.PID_FILE == launch.stop.PID_FILE
     assert launch.stop.PID_FILE.read_text() == "202 2000.5 101 1000.25"
 
@@ -267,3 +275,70 @@ def test_package_admission_boundaries(monkeypatch):
     for sample in (None, (2047, 75, 3072, 3072), (2048, 96, 3072, 3072),
                    (2048, 75, 3071, 3072), (2048, 75, 3072, 3071), (float("nan"), 75, 3072, 3072)):
         assert not dashboard_admitted(initial, sample)
+
+
+@pytest.mark.parametrize("wrong", ["argv0", "image", "wrapper_child"])
+def test_other_interpreter_never_probed(launch, wrong):
+    if wrong == "argv0":
+        launch.root.cmdline.return_value[0] = "other/python.exe"
+    elif wrong == "image":
+        launch.root.exe.return_value = "other/python.exe"
+    else:
+        child = Mock(pid=202)
+        child.ppid.return_value = launch.root.pid
+        child.username.return_value = "fixture"
+        child.cmdline.return_value = [sys._base_executable, *launch.root.cmdline.return_value[1:]]
+        child.exe.return_value = "other/python.exe"
+        launch.root.children.return_value = [child]
+        launch.listener.pid = child.pid
+    assert launch.start.start_nova() == 1
+    launch.probe.assert_not_called()
+    launch.model.assert_not_called()
+    launch.root.terminate.assert_called_once()
+
+
+@pytest.mark.parametrize("issue", ["ready", "fallback", "missing", "unreachable", "replacement"])
+def test_health_cannot_mask_missing_model_off_proof(launch, issue):
+    if issue == "ready":
+        launch.model.return_value["ready"] = True
+    elif issue == "fallback":
+        launch.model.return_value["using_fallback"] = True
+    elif issue == "missing":
+        launch.model.return_value.pop("inference_blocked")
+    elif issue == "unreachable":
+        launch.model.side_effect = OSError("offline")
+    else:
+        launch.table.side_effect = [[], [launch.listener], [launch.listener], []]
+    assert launch.start.start_nova() == 1
+    launch.model.assert_called_once()
+    launch.browser.assert_not_called()
+    launch.evidence.assert_not_called()
+    launch.root.terminate.assert_called_once()
+    assert not launch.start.PID_FILE.exists()
+
+
+def test_status_probe_uses_only_bounded_local_get(monkeypatch):
+    import urllib.request
+
+    probe = _script("local_readiness_probe")
+    response = Mock(status=200)
+    response.headers.get_content_type.return_value = "application/json"
+    response.read.return_value = b'{"ready":false}'
+    from contextlib import nullcontext
+    opener = Mock()
+    opener.open.side_effect = lambda *args, **kwargs: nullcontext(response)
+    build = Mock(return_value=opener)
+    monkeypatch.setattr(urllib.request, "build_opener", build)
+    with pytest.raises(RuntimeError):
+        probe.read_dashboard_model_status(host="external.invalid", port=18096)
+    build.assert_not_called()
+    assert probe.read_dashboard_model_status(host="127.0.0.1", port=18096) == {"ready": False}
+    assert build.call_args.args[0].proxies == {}
+    assert isinstance(build.call_args.args[1], probe._NoRedirectHandler)
+    request = opener.open.call_args.args[0]
+    assert request.full_url == "http://127.0.0.1:18096/api/settings/model/status"
+    assert request.method == "GET" and opener.open.call_args.kwargs["timeout"] == 3
+    response.read.assert_called_once_with(8193)
+    response.read.return_value = b" " * 8193
+    with pytest.raises(RuntimeError, match="exceeds"):
+        probe.read_dashboard_model_status(host="127.0.0.1", port=18096)
