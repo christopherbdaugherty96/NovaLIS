@@ -10,9 +10,9 @@ Usage:
     python scripts/start_daemon.py --no-browser  # start only
 
 The script:
-  1. Checks if Nova is already running on the target port.
+  1. Checks if Nova is already running. Dashboard-only mode requires a free port.
   2. Preserves existing listeners if readiness cannot be verified.
-  3. Ensures Ollama is running (starts it if not).
+  3. Skips Ollama entirely in dashboard-only mode.
   4. Launches ``nova-start`` (or uvicorn fallback) as a background process.
   5. Waits for the /phase-status endpoint to respond.
   6. Opens the browser to the dashboard.
@@ -46,7 +46,8 @@ from daemon_paths import launcher_directory
 from local_readiness_probe import probe_phase_status
 
 PID_DIR = launcher_directory(PROJECT_ROOT)
-PID_FILE = PID_DIR / "nova_backend.pid"
+DASHBOARD_ONLY = os.getenv("NOVA_DASHBOARD_ONLY") == "1"
+PID_FILE = PID_DIR / ("nova_dashboard.pid" if DASHBOARD_ONLY else "nova_backend.pid")
 
 from src.governor.backend_startup_admission import (
     BackendStartupAdmissionError,
@@ -217,7 +218,7 @@ def _startup_ollama_status(*, timeout: float, attempt: int) -> LocalOllamaStartu
 
 def _ensure_ollama() -> bool:
     """Start Ollama only after a trusted probe proves it is genuinely offline."""
-    if os.getenv("NOVA_DASHBOARD_ONLY") == "1":
+    if DASHBOARD_ONLY or os.getenv("NOVA_DASHBOARD_ONLY") == "1":
         print("[Nova] Dashboard only. Model chat unavailable. No Ollama startup.")
         return False
     status = _startup_ollama_status(timeout=3, attempt=0)
@@ -305,19 +306,37 @@ def _open_dashboard(open_as_app: bool = False) -> bool:
     return accepted
 
 
+def _dashboard_listener_pid():
+    from dashboard_lifecycle import listener_pid
+
+    return listener_pid(psutil.net_connections(kind="tcp"), HOST, PORT)
+
+
 def start_nova(
     open_browser: bool = True,
     *,
     app_window: bool = False,
     initiation: InitiationClass = InitiationClass.USER_INITIATED,
 ) -> int:
-    if _is_running():
+    if DASHBOARD_ONLY != (os.getenv("NOVA_DASHBOARD_ONLY") == "1"):
+        print("[Nova] ERROR: Launcher mode changed. Restart required.", file=sys.stderr)
+        return 1
+    if DASHBOARD_ONLY:
+        from dashboard_lifecycle import ready_backend
+
+        try:
+            if PID_FILE.exists() or _dashboard_listener_pid() is not None:
+                raise RuntimeError("Dashboard ownership record or port already in use.")
+        except Exception as error:
+            print(f"[Nova] ERROR: Cannot start dashboard ({error}).", file=sys.stderr)
+            return 1
+    elif _is_running():
         print(f"[Nova] Already running at {BASE_URL}")
         if open_browser and not _open_dashboard(open_as_app=app_window):
             return 2
         return 0
 
-    if not _port_available_for_startup():
+    elif not _port_available_for_startup():
         return 1
 
     _nova_log = PID_DIR / "nova.log"
@@ -331,6 +350,8 @@ def start_nova(
 
     try:
         _ensure_ollama()
+        if DASHBOARD_ONLY != (os.getenv("NOVA_DASHBOARD_ONLY") == "1"):
+            raise BackendStartupAdmissionError("Launcher mode changed before admission.")
         print("[Nova] Starting the admitted local backend command.")
         launch = spawn_admitted_backend(
             executable=Path(sys.executable),
@@ -355,9 +376,21 @@ def start_nova(
     # Wait for the health endpoint
     start = time.time()
     while time.time() - start < STARTUP_TIMEOUT:
-        owned.observe()
-        if _is_running():
-            running_pid = _current_nova_listener_pid(proc.pid)
+        if DASHBOARD_ONLY:
+            try:
+                backend = ready_backend(owned, launch.plan.command, _dashboard_listener_pid, _is_running)
+                running_pid = backend.pid if backend is not None else None
+            except Exception as error:
+                print(f"[Nova] ERROR: Dashboard readiness failed ({error}).", file=sys.stderr)
+                if not owned.stop():
+                    print("[Nova] WARNING: Launch cleanup could not be verified.", file=sys.stderr)
+                return 1
+        else:
+            running_pid = None
+            owned.observe()
+            if _is_running():
+                running_pid = _current_nova_listener_pid(proc.pid)
+        if running_pid is not None:
             try:
                 record_backend_outcome(
                     launch,
@@ -373,13 +406,22 @@ def start_nova(
                 )
                 return 1
             try:
-                PID_FILE.write_text(str(running_pid), encoding="utf-8")
-            except OSError as error:
+                if DASHBOARD_ONLY:
+                    identity = f"{running_pid} {backend.create_time()}"
+                    if owned.root.pid != running_pid:
+                        identity += f" {owned.root.pid} {owned.root.create_time()}"
+                    with PID_FILE.open("x", encoding="utf-8") as record:
+                        record.write(identity)
+                else:
+                    PID_FILE.write_text(str(running_pid), encoding="utf-8")
+            except (OSError, psutil.Error) as error:
                 print(f"[Nova] ERROR: Cannot record backend PID ({error}).", file=sys.stderr)
                 if not owned.stop():
                     print("[Nova] WARNING: Launch cleanup could not be verified.", file=sys.stderr)
                 return 1
             print(f"[Nova] Running at {BASE_URL} (PID {running_pid})")
+            if DASHBOARD_ONLY:
+                print("[Nova] Backend only. Dashboard visibility unverified. Model-off mode requested.")
             if open_browser and not _open_dashboard(open_as_app=app_window):
                 return 2
             return 0

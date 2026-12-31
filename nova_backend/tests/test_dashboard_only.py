@@ -77,3 +77,42 @@ def test_governed_dashboard_status(monkeypatch):
     assert availability == "unavailable" and not ready
     assert "Model chat is off" in note and "Model chat is off" in hint
     assert llm_gateway.model_status_snapshot()["active_model"] is None
+
+
+async def test_dashboard_status_and_unavailable_chat(monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from src.api.settings_api import build_settings_router
+    from src.executors.os_diagnostics_executor import OSDiagnosticsExecutor
+    from src.llm import daily_qwen, llm_gateway, llm_manager
+    from src.skills.general_chat import GeneralChatSkill
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    from dashboard_lifecycle import readiness
+
+    monkeypatch.setattr(daily_qwen, "dashboard_only", True)
+    monkeypatch.setattr(daily_qwen, "enabled", True)
+    monkeypatch.setattr(daily_qwen, "_halt", False)
+    manager = llm_manager.LLMManager()
+    monkeypatch.setattr(llm_gateway, "llm_manager", manager)
+    monkeypatch.setattr(llm_manager, "llm_manager", manager)
+    network = Mock(side_effect=AssertionError("unexpected model request"))
+    monkeypatch.setattr(manager._network, "request_json", network)
+    router = build_settings_router(SimpleNamespace(OSDiagnosticsExecutor=OSDiagnosticsExecutor))
+    route = next(r for r in router.routes if r.path == "/api/settings/model/status")
+    status = await route.endpoint()
+    assert "Dashboard unverified" in readiness(status, False, True)
+    assert "Dashboard unverified" in readiness(status, True, False)
+    assert "Dashboard ready" in readiness(status, True, True)
+
+    skill = GeneralChatSkill()
+    monkeypatch.setattr(skill, "_build_memory_context", lambda query: "")
+    chunks = []
+    result = await skill.handle("Invent a fictional couplet about a cobalt prism.",
+                                on_chunk=chunks.append)
+    assert not result.success
+    assert "local AI model, which is currently unavailable" in result.message
+    assert not chunks and not (result.data or {}).get("conversation_context")
+    network.assert_not_called()
