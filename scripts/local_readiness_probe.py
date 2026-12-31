@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import urllib.error
 import urllib.request
@@ -36,21 +37,44 @@ def _validated_port(value: object) -> int:
     return port
 
 
-def phase_status_url(host: object, port: object) -> str:
-    """Return the one admitted readiness URL without performing I/O."""
+def _origin(host: object, port: object) -> str:
     loopback = require_loopback_bind_host(None if host is None else str(host))
     validated_port = _validated_port(port)
     url_host = f"[{loopback}]" if ":" in loopback else loopback
-    return f"http://{url_host}:{validated_port}/phase-status"
+    return f"http://{url_host}:{validated_port}"
+
+
+def phase_status_url(host: object, port: object) -> str:
+    return _origin(host, port) + "/phase-status"
+
+
+def _direct_opener():
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirectHandler(),
+    )
+
+
+def read_dashboard_model_status(*, host: str, port: int) -> dict:
+    """Bounded read of the local dashboard's model state. Never confirm or load a model."""
+    url = _origin(host, port) + "/api/settings/model/status"
+    request = urllib.request.Request(url, method="GET")
+    with _direct_opener().open(request, timeout=3) as response:
+        if response.status != 200 or response.headers.get_content_type() != "application/json":
+            raise RuntimeError("Dashboard model status unavailable.")
+        raw = response.read(8193)
+    if len(raw) > 8192:
+        raise RuntimeError("Dashboard model status exceeds limit.")
+    status = json.loads(raw.decode("utf-8"))
+    if not isinstance(status, dict):
+        raise RuntimeError("Invalid dashboard model status.")
+    return status
 
 
 def probe_phase_status(*, host: object, port: object, timeout: float) -> bool:
     """Probe Nova directly, with proxies and redirects disabled."""
     url = phase_status_url(host, port)
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        _NoRedirectHandler(),
-    )
+    opener = _direct_opener()
     request = urllib.request.Request(url, method="GET")
     try:
         with opener.open(request, timeout=timeout) as response:

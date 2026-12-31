@@ -356,7 +356,7 @@
     },
     {
       "path": "nova_backend/src/executors/os_diagnostics_executor.py",
-      "line": 1491,
+      "line": 1495,
       "column": 19,
       "mechanism": "storage_diagnostic",
       "symbol": "shutil.disk_usage",
@@ -399,7 +399,7 @@
     },
     {
       "path": "nova_backend/src/llm/daily_qwen.py",
-      "line": 66,
+      "line": 67,
       "column": 11,
       "mechanism": "storage_diagnostic",
       "symbol": "shutil.disk_usage",

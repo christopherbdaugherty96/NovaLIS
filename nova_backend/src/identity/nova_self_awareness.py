@@ -211,7 +211,10 @@ def _status_block() -> str:
         using_fallback = getattr(llm_manager, "_using_fallback", False)
         blocked = getattr(llm_manager, "inference_blocked", False)
         lines.append(f"  - LLM model: {model}" + (" (fallback active)" if using_fallback else ""))
-        if blocked:
+        from src.llm.daily_qwen import dashboard_only
+        if dashboard_only:
+            lines.append("  - Dashboard only. Model chat is off.")
+        elif blocked:
             lines.append("  - WARNING: Inference is currently blocked (model version mismatch)")
         else:
             lines.append("  - Model status: ready")

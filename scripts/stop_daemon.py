@@ -4,7 +4,8 @@
 The Windows ``stop_nova.bat`` wrapper delegates here so stop behavior can
 clean stale PID files and fall back to a Nova-owned port listener when the PID
 file is missing or stale. Unknown processes on the configured port are left
-alone.
+alone. With NOVA_DASHBOARD_ONLY=1, require the dedicated ownership record
+and the exact live listener. Never fall back to stopping by port.
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ PORT = int(os.environ.get("NOVA_PORT", "8000"))
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_DIR = PROJECT_ROOT / "nova_backend"
 PID_DIR = launcher_directory(PROJECT_ROOT)
-PID_FILE = PID_DIR / "nova_backend.pid"
+DASHBOARD_ONLY = os.getenv("NOVA_DASHBOARD_ONLY") == "1"
+PID_FILE = PID_DIR / ("nova_dashboard.pid" if DASHBOARD_ONLY else "nova_backend.pid")
 
 
 def _pid_from_file() -> int | None:
@@ -78,7 +80,13 @@ def _matches_admitted_args(args: list[str]) -> bool:
 def _stop_pid(pid: int) -> bool:
     import psutil
 
-    proc = psutil.Process(pid)
+    return _stop_process(psutil.Process(pid))
+
+
+def _stop_process(proc) -> bool:
+    import psutil
+
+    pid = proc.pid
     if not _matches_admitted_args(proc.cmdline()[1:]) or proc.username() != psutil.Process().username():
         return False
 
@@ -123,10 +131,51 @@ def stop_nova() -> int:
         return 1
 
     try:
+        if DASHBOARD_ONLY != (os.getenv("NOVA_DASHBOARD_ONLY") == "1"):
+            raise RuntimeError("Launcher mode changed. Restart required.")
+        if DASHBOARD_ONLY:
+            return _stop_dashboard(psutil)
         return _stop_and_verify(psutil)
-    except (OSError, RuntimeError, psutil.Error) as error:
+    except (OSError, ValueError, RuntimeError, psutil.Error) as error:
         print(f"[Nova] ERROR: Cannot verify shutdown ({error}).", file=sys.stderr)
         return 1
+
+
+def _stop_dashboard(psutil) -> int:
+    from dashboard_lifecycle import listener_pid, verify_interpreter, verify_shutdown
+
+    host = os.environ.get("NOVA_HOST", "127.0.0.1").strip()
+
+    def listener():
+        return listener_pid(psutil.net_connections(kind="tcp"), host, PORT)
+
+    def captured(pid, created):
+        process = psutil.Process(int(pid))
+        if process.pid <= 0 or process.create_time() != float(created):
+            raise RuntimeError("Dashboard process identity changed.")
+        return process
+
+    # A PID or a Nova-looking port alone cannot authorize a dashboard stop.
+    record = PID_FILE.read_text(encoding="utf-8")
+    fields = record.split()
+    if len(fields) not in (2, 4):
+        raise RuntimeError("Invalid dashboard ownership record.")
+    backend = captured(*fields[:2])
+    wrapper = captured(*fields[2:]) if len(fields) == 4 else None
+    command = (sys.executable, "-m", "uvicorn", "src.brain_server:app", "--host", host,
+               "--port", str(PORT), "--app-dir", str(BACKEND_DIR))
+    verify_interpreter(backend, wrapper or backend, command)
+    verify_shutdown(backend, listener, _stop_process)
+    if wrapper is not None:
+        # The interpreter wrapper should exit naturally. Never signal it by PID.
+        wrapper.wait(timeout=3)
+        if wrapper.is_running() or listener() is not None:
+            raise RuntimeError("Dashboard wrapper exit could not be verified.")
+    if PID_FILE.read_text(encoding="utf-8") != record:
+        raise RuntimeError("Dashboard ownership record changed.")
+    _cleanup_pid_file()
+    print("[Nova] Dashboard backend stopped.")
+    return 0
 
 
 def _stop_and_verify(psutil) -> int:
